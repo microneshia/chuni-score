@@ -7,7 +7,7 @@
   const BASE = "/chuni-mobile/html/mobile/";
   const DIFF_MAP = { basic: "BAS", advanced: "ADV", expert: "EXP", master: "MAS", ultimate: "ULT", ultima: "ULT" };
 
-  // 自分のサイト（使い方ページ等）で実行された → 登録テスト成功
+  // スコア管理サイト上（使い方ページ等）で実行された → 登録テスト成功
   if (location.href.indexOf(SITE) === 0) {
     alert("✅ ブックマークレットは正しく登録されています。\nCHUNITHM-NET のプレイ履歴ページで実行してください。");
     return;

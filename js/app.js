@@ -86,7 +86,7 @@ onAuthStateChanged(auth, async (user) => {
     console.error(e);
     $("#main").innerHTML = e.code === "permission-denied"
       ? `<div class="card"><p>このGoogleアカウント（${esc(user.email)}）は許可されていません。</p>
-         <p class="muted">管理者に Firestore ルールへのメールアドレス追加を依頼してください。</p>
+         <p class="muted">Firestore ルールの許可リストへの追加が必要です。</p>
          <button class="btn" id="lo">ログアウト</button></div>`
       : `<div class="card"><p>読み込みに失敗しました: ${esc(e.message)}</p></div>`;
     $("#lo")?.addEventListener("click", () => signOut(auth));
@@ -121,7 +121,7 @@ const framesOf = (user) => computeFrames(rowsOf(user).rows);
 function render() {
   const sel = $("#viewSel");
   sel.innerHTML = [...S.users].map(([uid, u]) =>
-    `<option value="${uid}" ${uid === S.viewUid ? "selected" : ""}>${esc(u.name)}${uid === S.user.uid ? "（自分）" : ""}</option>`).join("");
+    `<option value="${uid}" ${uid === S.viewUid ? "selected" : ""}>${esc(u.name)}</option>`).join("");
   document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
   document.body.classList.toggle("readonly", !isMine());
 
@@ -279,13 +279,13 @@ function viewSuggest() {
   bindEdit($("#main"));
 }
 
-// ---- 友人と比較
+// ---- スコア比較
 function viewCompare() {
   const st = S.ui.cmp;
   const others = [...S.users].filter(([uid]) => uid !== S.viewUid);
   if (!others.length) {
-    $("#main").innerHTML = `<div class="card"><p>比較できる友人がまだいません。</p>
-      <p class="muted">友人にこのサイトのURLを送り、Googleでログインしてもらってください（Firestoreルールの許可リストへの追加が必要）。</p></div>`;
+    $("#main").innerHTML = `<div class="card"><p>比較できるユーザーがいません。</p>
+      <p class="muted">他のユーザーがログインすると比較できます（Firestore ルールの許可リストへの追加が必要）。</p></div>`;
     return;
   }
   if (!others.some(([uid]) => uid === st.uid)) st.uid = others[0][0];
@@ -361,7 +361,7 @@ function viewImport() {
     </div>
     <div class="card">
       <h3>バックアップ</h3>
-      <button class="btn" id="exp">自分のスコアをJSONで保存</button>
+      <button class="btn" id="exp">スコアをJSONで保存</button>
     </div>`;
 
   $("#bmc").addEventListener("click", () => copy(bookmarkletCode()));
