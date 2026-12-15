@@ -1,7 +1,7 @@
 // ===== ここだけ自分の環境に合わせて編集 =====
 
-// Firebase コンソール → プロジェクトの設定 → マイアプリ(ウェブ) に表示される値を貼り付け
-export const firebaseConfig = {
+// Firebase コンソール → プロジェクトの設定 → マイアプリ(ウェブ) の値
+export const FIREBASE_CONFIG = {
   apiKey: "AIzaSyBZPwc2aSnkYGpwbMb3HssOOKHE5HSSXJc",
   authDomain: "chuni-score.firebaseapp.com",
   projectId: "chuni-score",
@@ -17,8 +17,6 @@ export const SONGS_URLS = [
 ];
 
 // ジャケット画像URL（songs.json の jacket フィールド = 画像ID から組み立てる）
-// chunisupport.net/songs のジャケット画像を長押し/右クリック →「画像アドレスをコピー」で
-// 実際の形式を確認し、違っていたらこの1行だけ直してください。
 export const jacketUrl = (jacket) =>
   jacket ? `https://image.chunisupport.net/jackets/chunithm/${jacket}.webp` : "";
 
