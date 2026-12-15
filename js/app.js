@@ -1,0 +1,602 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, collection,
+  serverTimestamp, deleteField, FieldPath,
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+import { FIREBASE_CONFIG, jacketUrl, DEFAULT_TARGET } from "./config.js";
+import { loadSongs } from "./songs.js";
+import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
+import {
+  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, c100,
+} from "./rating.js";
+
+// ---------------------------------------------------------------- 状態
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const S = {
+  user: null,          // Firebase user
+  songs: null,         // loadSongs() の結果
+  users: new Map(),    // uid -> {name, scores, settings}
+  viewUid: null,       // 表示中のユーザー
+  tab: "frame",
+  pending: null,       // 取込プレビュー
+  ui: {                // 各画面の入力状態
+    list: { q: "", diff: "", sort: "rate" },
+    sug: { frame: "best", basis: "avg", min: 14.5, max: 15.0, diff: "", exclude: false, limit: 30 },
+    cmp: { uid: "", diff: "", filter: "all", sort: "delta" },
+  },
+};
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const num = (n) => (n == null ? "-" : Number(n).toLocaleString("ja-JP"));
+const me = () => S.users.get(S.user?.uid);
+const viewing = () => S.users.get(S.viewUid);
+const isMine = () => S.viewUid === S.user?.uid;
+
+function toast(msg, ms = 3000) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+// ---------------------------------------------------------------- 起動
+const hashReady = captureHashImport();
+
+$("#login").addEventListener("click", async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { toast("ログイン失敗: " + e.message, 6000); }
+});
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]");
+  if (b) { S.tab = b.dataset.tab; render(); }
+});
+$("#viewSel").addEventListener("change", (e) => { S.viewUid = e.target.value; render(); });
+
+onAuthStateChanged(auth, async (user) => {
+  S.user = user;
+  document.body.classList.toggle("signed-in", !!user);
+  if (!user) { $("#main").innerHTML = ""; return; }
+  $("#main").innerHTML = `<p class="muted center">読み込み中…</p>`;
+  try {
+    [S.songs] = await Promise.all([S.songs ?? loadSongs(), loadAllUsers()]);
+    if (!S.users.has(user.uid)) {
+      const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
+      await setDoc(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() });
+      S.users.set(user.uid, init);
+    }
+    S.viewUid = user.uid;
+    await hashReady;
+    const p = sessionStorage.getItem("pendingImport");
+    if (p) {
+      sessionStorage.removeItem("pendingImport");
+      S.pending = buildPreview(JSON.parse(p));
+      S.tab = "import";
+    }
+    render();
+  } catch (e) {
+    console.error(e);
+    $("#main").innerHTML = e.code === "permission-denied"
+      ? `<div class="card"><p>このGoogleアカウント（${esc(user.email)}）は許可されていません。</p>
+         <p class="muted">管理者に Firestore ルールへのメールアドレス追加を依頼してください。</p>
+         <button class="btn" id="lo">ログアウト</button></div>`
+      : `<div class="card"><p>読み込みに失敗しました: ${esc(e.message)}</p></div>`;
+    $("#lo")?.addEventListener("click", () => signOut(auth));
+  }
+});
+
+async function loadAllUsers() {
+  const snap = await getDocs(collection(db, "users"));
+  S.users.clear();
+  snap.forEach((d) => {
+    const v = d.data();
+    S.users.set(d.id, { name: v.name ?? "?", scores: v.scores ?? {}, settings: v.settings ?? {} });
+  });
+}
+
+// ---------------------------------------------------------------- データ変換
+function rowsOf(user) {
+  const rows = [], orphans = [];
+  for (const [key, score] of Object.entries(user?.scores ?? {})) {
+    const [id, diff] = key.split("|");
+    const song = S.songs.byId.get(id);
+    const ch = song?.c[diff];
+    if (!ch) { orphans.push({ key, score }); continue; }
+    rows.push({ key, song, diff, constVal: ch.constVal, unknown: ch.unknown, score, isNew: song.isNew });
+  }
+  return { rows, orphans };
+}
+
+const framesOf = (user) => computeFrames(rowsOf(user).rows);
+
+// ---------------------------------------------------------------- 描画
+function render() {
+  const sel = $("#viewSel");
+  sel.innerHTML = [...S.users].map(([uid, u]) =>
+    `<option value="${uid}" ${uid === S.viewUid ? "selected" : ""}>${esc(u.name)}${uid === S.user.uid ? "（自分）" : ""}</option>`).join("");
+  document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
+  document.body.classList.toggle("readonly", !isMine());
+
+  const f = framesOf(viewing());
+  $("#rating").textContent = f.total ? fmt(f.total) : "-";
+
+  const V = { frame: viewFrame, list: viewList, sug: viewSuggest, cmp: viewCompare, import: viewImport, settings: viewSettings };
+  V[S.tab]();
+}
+
+function jacket(song, cls = "jk") {
+  const u = jacketUrl(song?.jacket);
+  return `<img class="${cls}" loading="lazy" src="${esc(u)}" alt="" onerror="this.onerror=null;this.classList.add('noimg');this.removeAttribute('src')">`;
+}
+const diffBadge = (d) => `<span class="dB d-${d}">${d}</span>`;
+const constTxt = (r) => `${r.constVal.toFixed(1)}${r.unknown ? "<small>?</small>" : ""}`;
+
+function card(r, i) {
+  return `<div class="scard d-${r.diff}-b" data-key="${esc(r.key)}">
+    <div class="jwrap">${jacket(r.song)}
+      <span class="no">#${i + 1}</span>${diffBadge(r.diff)}
+      <span class="rt">${fmt(r.r100)}</span></div>
+    <div class="meta"><b>${num(r.score)}</b> <span class="rk">${rank(r.score)}</span>
+      <span class="cst">${constTxt(r)}</span></div>
+    <div class="ttl">${esc(r.song.title)}</div></div>`;
+}
+
+// ---- ベスト枠／新曲枠（Excel「画像付き」相当）
+function viewFrame() {
+  const u = viewing();
+  const f = framesOf(u);
+  const target = u.settings?.target ?? DEFAULT_TARGET;
+  const need = needForTarget(target, f);
+  $("#main").innerHTML = `
+    <div class="card sum">
+      <div><span class="muted">レート</span><b class="big">${fmt(f.total)}</b></div>
+      <div><span class="muted">ベスト枠平均</span><b>${fmt(f.bestAvg)}</b></div>
+      <div><span class="muted">新曲枠平均</span><b>${fmt(f.newAvg)}</b></div>
+      <div><span class="muted">ベスト枠ボーダー</span><b>${fmt(f.bestBorder)}</b></div>
+      <div><span class="muted">新曲枠ボーダー</span><b>${fmt(f.newBorder)}</b></div>
+      <div class="wide muted">${target.toFixed(2)} に必要：ベスト枠平均 <b>${fmt(need.best)}</b>
+        ／ 新曲枠平均 <b>${fmt(need.neu)}</b></div>
+    </div>
+    <h2>ベスト枠 <small>(${f.best.length}/30)</small></h2>
+    <div class="grid">${f.best.map(card).join("") || `<p class="muted">データがありません</p>`}</div>
+    <h2>新曲枠 <small>(${f.neu.length}/20)</small></h2>
+    <div class="grid">${f.neu.map(card).join("") || `<p class="muted">データがありません</p>`}</div>`;
+  bindEdit($("#main"));
+}
+
+// ---- スコア一覧
+function viewList() {
+  const st = S.ui.list;
+  const u = viewing();
+  const { rows, orphans } = rowsOf(u);
+  const f = computeFrames(rows);
+  const inBest = new Set(f.best.map((r) => r.key)), inNew = new Set(f.neu.map((r) => r.key));
+  const q = st.q.trim().toLowerCase();
+  let list = f.all.filter((r) => (!st.diff || r.diff === st.diff) && (!q || r.song.title.toLowerCase().includes(q)));
+  const sorters = {
+    rate: (a, b) => b.r100 - a.r100,
+    score: (a, b) => b.score - a.score,
+    const: (a, b) => b.constVal - a.constVal || b.score - a.score,
+    title: (a, b) => a.song.title.localeCompare(b.song.title, "ja"),
+  };
+  list.sort(sorters[st.sort]);
+
+  $("#main").innerHTML = `
+    <div class="card row-wrap">
+      <input id="lq" type="search" placeholder="曲名で検索" value="${esc(st.q)}">
+      ${diffSelect("ld", st.diff)}
+      <select id="ls">${[["rate", "レート順"], ["score", "スコア順"], ["const", "定数順"], ["title", "曲名順"]]
+        .map(([v, l]) => `<option value="${v}" ${st.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="btn mine-only" id="add">＋ 手動登録</button>
+    </div>
+    <p class="muted">${list.length} 件 / 登録 ${rows.length} 件</p>
+    <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>スコア</th><th>レート</th></tr></thead><tbody>
+    ${list.map((r) => `<tr data-key="${esc(r.key)}">
+      <td>${jacket(r.song, "th")}</td>
+      <td>${diffBadge(r.diff)} ${esc(r.song.title)}
+        ${inBest.has(r.key) ? `<span class="tag">BEST</span>` : ""}${inNew.has(r.key) ? `<span class="tag new">NEW枠</span>` : ""}
+        <div class="muted small">${esc(genreShort(r.song.genre))} / Lv.${levelLabel(r.constVal)}</div></td>
+      <td>${constTxt(r)}</td>
+      <td>${num(r.score)}<div class="small rk">${rank(r.score)}</div></td>
+      <td>${fmt(r.r100)}</td></tr>`).join("")}
+    </tbody></table>
+    ${orphans.length ? `<details class="card"><summary>楽曲マスタに見つからないスコア ${orphans.length} 件</summary>
+      <p class="muted small">削除曲、またはIDが変わった可能性があります。</p>
+      <ul>${orphans.map((o) => `<li>${esc(o.key)} : ${num(o.score)}</li>`).join("")}</ul></details>` : ""}`;
+
+  const re = () => viewList();
+  $("#lq").addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(re._t); re._t = setTimeout(() => { re(); $("#lq").focus(); }, 300); });
+  $("#ld").addEventListener("change", (e) => { st.diff = e.target.value; re(); });
+  $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; re(); });
+  $("#add")?.addEventListener("click", () => openEdit(null));
+  bindEdit($("#main"));
+}
+
+function diffSelect(id, val, allLabel = "全難易度") {
+  return `<select id="${id}"><option value="">${allLabel}</option>${DIFFS.map((d) =>
+    `<option ${val === d ? "selected" : ""}>${d}</option>`).join("")}</select>`;
+}
+
+// ---- 楽曲提案（Excel「楽曲提案」相当）
+function viewSuggest() {
+  const st = S.ui.sug;
+  const u = viewing();
+  const { rows } = rowsOf(u);
+  const f = computeFrames(rows);
+  const mine = new Map(rows.map((r) => [r.key, r]));
+  const isNewFrame = st.frame === "new";
+  const frame = isNewFrame ? f.neu : f.best;
+  const border = st.basis === "avg" ? (isNewFrame ? f.newAvg : f.bestAvg) : (isNewFrame ? f.newBorder : f.bestBorder);
+  const need = border + 1;
+
+  const out = [];
+  for (const ch of S.songs.charts) {
+    if (ch.song.isNew !== isNewFrame) continue;
+    if (ch.constVal < st.min || ch.constVal > st.max) continue;
+    if (st.diff && ch.diff !== st.diff) continue;
+    const key = `${ch.song.id}|${ch.diff}`;
+    const cur = mine.get(key);
+    if (cur && st.exclude) continue;
+    const tgt = scoreFor(ch.constVal, need);
+    if (tgt == null) continue;
+    if (cur && cur.score >= tgt) continue;
+    out.push({ ...ch, key, cur: cur?.score, tgt });
+  }
+  out.sort((a, b) => a.tgt - b.tgt || b.constVal - a.constVal);
+  const shown = out.slice(0, st.limit);
+
+  const opt = (id, cur, pairs) => `<select id="${id}">${pairs.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  $("#main").innerHTML = `
+    <div class="card form">
+      <label>対象枠 ${opt("sf", st.frame, [["best", "ベスト枠"], ["new", "新曲枠"]])}</label>
+      <label>ボーダー基準 ${opt("sb", st.basis, [["avg", "枠の平均値"], ["min", "枠の最低値"]])}</label>
+      <label>定数 <input id="smin" type="number" step="0.1" value="${st.min}"> 〜 <input id="smax" type="number" step="0.1" value="${st.max}"></label>
+      <label>難易度 ${diffSelect("sd", st.diff, "すべて")}</label>
+      <label><input id="sx" type="checkbox" ${st.exclude ? "checked" : ""}> 登録済み譜面を除外</label>
+      <label>表示件数 <input id="sl" type="number" min="1" max="200" value="${st.limit}"></label>
+      <p class="muted small">ボーダー ${fmt(border)} → 単曲レート <b>${fmt(need)}</b> 以上になる目標スコアを表示（${frame.length}曲登録中）</p>
+    </div>
+    <p class="muted">${out.length} 譜面中 ${shown.length} 件（目標スコアが低い順）</p>
+    <div class="grid">${shown.map((c) => `
+      <div class="scard d-${c.diff}-b" data-key="${esc(c.key)}">
+        <div class="jwrap">${jacket(c.song)}${diffBadge(c.diff)}<span class="rt">${c.constVal.toFixed(1)}${c.unknown ? "?" : ""}</span></div>
+        <div class="meta">目標 <b>${num(c.tgt)}</b> <span class="rk">${rank(c.tgt)}</span></div>
+        <div class="meta small muted">現在 ${c.cur ? num(c.cur) : "未登録"}</div>
+        <div class="ttl">${esc(c.song.title)}</div></div>`).join("")}</div>`;
+
+  const bind = (id, k, conv = (v) => v, ev = "change") =>
+    $(id).addEventListener(ev, (e) => { st[k] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); viewSuggest(); });
+  bind("#sf", "frame"); bind("#sb", "basis"); bind("#sd", "diff"); bind("#sx", "exclude");
+  bind("#smin", "min", Number); bind("#smax", "max", Number); bind("#sl", "limit", (v) => Math.max(1, Number(v) || 30));
+  bindEdit($("#main"));
+}
+
+// ---- 友人と比較
+function viewCompare() {
+  const st = S.ui.cmp;
+  const others = [...S.users].filter(([uid]) => uid !== S.viewUid);
+  if (!others.length) {
+    $("#main").innerHTML = `<div class="card"><p>比較できる友人がまだいません。</p>
+      <p class="muted">友人にこのサイトのURLを送り、Googleでログインしてもらってください（Firestoreルールの許可リストへの追加が必要）。</p></div>`;
+    return;
+  }
+  if (!others.some(([uid]) => uid === st.uid)) st.uid = others[0][0];
+  const A = viewing(), B = S.users.get(st.uid);
+  const fa = framesOf(A), fb = framesOf(B);
+  const ra = new Map(fa.all.map((r) => [r.key, r])), rb = new Map(fb.all.map((r) => [r.key, r]));
+  const keys = new Set([...ra.keys(), ...rb.keys()]);
+  let rows = [...keys].map((k) => {
+    const a = ra.get(k), b = rb.get(k), base = a ?? b;
+    return { key: k, song: base.song, diff: base.diff, constVal: base.constVal, unknown: base.unknown, a: a?.score, b: b?.score,
+      delta: (a?.score ?? 0) - (b?.score ?? 0) };
+  });
+  const both = rows.filter((r) => r.a != null && r.b != null);
+  const win = both.filter((r) => r.delta > 0).length, lose = both.filter((r) => r.delta < 0).length;
+  rows = rows.filter((r) => (!st.diff || r.diff === st.diff) && (
+    st.filter === "all" ? true : st.filter === "both" ? r.a != null && r.b != null :
+    st.filter === "win" ? r.a != null && r.b != null && r.delta > 0 :
+    st.filter === "lose" ? r.a != null && r.b != null && r.delta < 0 :
+    st.filter === "onlyA" ? r.b == null : r.a == null));
+  rows.sort(st.sort === "delta" ? (x, y) => Math.abs(y.delta) - Math.abs(x.delta) : (x, y) => y.constVal - x.constVal);
+
+  $("#main").innerHTML = `
+    <div class="card row-wrap">
+      <span>${esc(A.name)} vs</span>
+      <select id="cu">${others.map(([uid, u]) => `<option value="${uid}" ${uid === st.uid ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+      ${diffSelect("cd", st.diff)}
+      <select id="cf">${[["all", "すべて"], ["both", "両方プレイ"], ["win", "勝ち"], ["lose", "負け"], ["onlyA", `${A.name}のみ`], ["onlyB", "相手のみ"]]
+        .map(([v, l]) => `<option value="${v}" ${st.filter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+      <select id="cs"><option value="delta" ${st.sort === "delta" ? "selected" : ""}>差が大きい順</option>
+        <option value="const" ${st.sort === "const" ? "selected" : ""}>定数順</option></select>
+    </div>
+    <div class="card sum">
+      <div><span class="muted">${esc(A.name)}</span><b class="big">${fmt(fa.total)}</b></div>
+      <div><span class="muted">${esc(B.name)}</span><b class="big">${fmt(fb.total)}</b></div>
+      <div class="wide">共通 ${both.length} 譜面：<b class="win">${win} 勝</b> / <b class="lose">${lose} 敗</b> / ${both.length - win - lose} 分</div>
+    </div>
+    <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th><th>差</th></tr></thead><tbody>
+    ${rows.slice(0, 500).map((r) => `<tr>
+      <td>${jacket(r.song, "th")}</td><td>${diffBadge(r.diff)} ${esc(r.song.title)}</td><td>${constTxt(r)}</td>
+      <td>${num(r.a)}</td><td>${num(r.b)}</td>
+      <td class="${r.a != null && r.b != null ? (r.delta > 0 ? "win" : r.delta < 0 ? "lose" : "") : "muted"}">
+        ${r.a != null && r.b != null ? (r.delta > 0 ? "+" : "") + num(r.delta) : "-"}</td></tr>`).join("")}
+    </tbody></table>${rows.length > 500 ? `<p class="muted">先頭500件を表示</p>` : ""}`;
+  $("#cu").addEventListener("change", (e) => { st.uid = e.target.value; viewCompare(); });
+  $("#cd").addEventListener("change", (e) => { st.diff = e.target.value; viewCompare(); });
+  $("#cf").addEventListener("change", (e) => { st.filter = e.target.value; viewCompare(); });
+  $("#cs").addEventListener("change", (e) => { st.sort = e.target.value; viewCompare(); });
+}
+
+// ---- 取込
+
+function viewImport() {
+  if (!isMine()) { S.viewUid = S.user.uid; return render(); }
+  const p = S.pending;
+  $("#main").innerHTML = `
+    ${p ? previewHtml(p) : ""}
+    <div class="card">
+      <h3>① ブックマークレット（スマホ・PC共通）</h3>
+      <div class="row-wrap">
+        <button class="btn primary" id="bmc">📋 ブックマークレットをコピー</button>
+        <a class="btn" href="guide.html">📘 登録方法・使い方</a>
+      </div>
+      <p class="small muted">登録済みなら → <a href="${PLAYLOG_URL}" target="_blank" rel="noopener">CHUNITHM-NET のプレイ履歴を開く ↗</a> で実行</p>
+    </div>
+    <div class="card">
+      <h3>② テキストを貼り付け（PC拡張機能の形式：曲名⇥難易度⇥スコア）</h3>
+      <textarea id="tsv" rows="5" placeholder="曲名&#9;MAS&#9;1007500"></textarea>
+      <button class="btn" id="tsvGo">プレビュー</button>
+    </div>
+    <div class="card">
+      <h3>③ JSON ファイル（Excel からの移行・バックアップの復元）</h3>
+      <input type="file" id="file" accept=".json,application/json">
+    </div>
+    <div class="card">
+      <h3>バックアップ</h3>
+      <button class="btn" id="exp">自分のスコアをJSONで保存</button>
+    </div>`;
+
+  $("#bmc").addEventListener("click", () => copy(bookmarkletCode()));
+  $("#tsvGo").addEventListener("click", () => {
+    const recs = $("#tsv").value.split(/\r?\n/).map((l) => l.split("\t")).filter((a) => a.length >= 3)
+      .map(([t, d, s]) => [t.trim(), d.trim().toUpperCase(), Number(String(s).replace(/[,\s]/g, ""))]);
+    S.pending = buildPreview({ src: "paste", r: recs });
+    viewImport();
+  });
+  $("#file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const j = JSON.parse(await file.text());
+      S.pending = buildPreviewFromKeyed(j.scores ?? j);
+      viewImport();
+    } catch (err) { toast("JSONを読めませんでした: " + err.message, 5000); }
+  });
+  $("#exp").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), scores: me().scores }, null, 1)], { type: "application/json" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `chunithm-scores-${new Date().toISOString().slice(0, 10)}.json` });
+    a.click();
+  });
+  if (p) bindPreview();
+}
+
+async function copy(text) {
+  toast((await copyText(text)) ? "コピーしました" : "コピーできませんでした。使い方ページのコード表示から手動でコピーしてください", 4000);
+}
+
+// ブックマークレット等の [曲名, 難易度, スコア] → プレビュー
+function buildPreview(payload) {
+  const cur = me().scores;
+  const items = [];
+  const best = new Map();
+  for (const [title, diff, score] of payload.r ?? []) {
+    if (!DIFFS.includes(diff) || !Number.isFinite(score)) continue;
+    const k = title + "|" + diff;
+    if (!best.has(k) || best.get(k)[2] < score) best.set(k, [title, diff, score]);
+  }
+  for (const [title, diff, score] of best.values()) {
+    const cands = S.songs.find(title, diff);
+    const it = { title, diff, score, cands, pick: cands.length === 1 ? cands[0].id : "" };
+    items.push(it);
+  }
+  for (const it of items) classify(it, cur);
+  return { src: payload.src, at: payload.at, items };
+}
+
+// {"id|DIFF": score | {score}} 形式
+function buildPreviewFromKeyed(obj) {
+  const cur = me().scores;
+  const items = [];
+  for (const [key, v] of Object.entries(obj)) {
+    const [id, diff] = key.split("|");
+    const score = typeof v === "number" ? v : v?.score;
+    const song = S.songs.byId.get(id);
+    const it = { title: song?.title ?? v?.title ?? id, diff, score, cands: song ? [song] : [], pick: song ? id : "" };
+    if (!song) it.forceKey = key; // マスタに無くても保存はできるようにする
+    items.push(it);
+  }
+  for (const it of items) classify(it, cur);
+  return { src: "file", items };
+}
+
+function classify(it, cur) {
+  const key = it.forceKey ?? (it.pick ? `${it.pick}|${it.diff}` : null);
+  it.key = key;
+  if (!key) { it.state = it.cands.length > 1 ? "ambiguous" : "unmatched"; return; }
+  const old = cur[key];
+  it.old = old;
+  it.state = old == null ? "new" : it.score > old ? "up" : "same";
+}
+
+function previewHtml(p) {
+  const by = (s) => p.items.filter((i) => i.state === s);
+  const saveN = by("new").length + by("up").length;
+  const label = { new: "新規", up: "更新", same: "変化なし（既存スコア以下）", ambiguous: "同名曲あり（選択してください）", unmatched: "楽曲マスタに見つからない" };
+  const line = (i) => `<li>${diffBadge(i.diff)} ${esc(i.title)}：${i.old != null ? `${num(i.old)} → ` : ""}<b>${num(i.score)}</b></li>`;
+  return `<div class="card hl">
+    <h3>取込プレビュー <small class="muted">${esc(p.src ?? "")} ${p.at ? esc(new Date(p.at).toLocaleString("ja-JP")) : ""}</small></h3>
+    ${["up", "new"].map((s) => by(s).length ? `<details ${s === "up" ? "open" : ""}><summary>${label[s]} ${by(s).length} 件</summary><ul class="small">${by(s).map(line).join("")}</ul></details>` : "").join("")}
+    ${by("ambiguous").length ? `<details open><summary>${label.ambiguous} ${by("ambiguous").length} 件</summary><ul class="small">
+      ${by("ambiguous").map((i) => `<li>${diffBadge(i.diff)} ${esc(i.title)} ${num(i.score)}
+        <select data-amb="${esc(i.title + "|" + i.diff)}"><option value="">選択…</option>${i.cands.map((c) =>
+          `<option value="${c.id}">${esc(c.artist)}（${esc(c.genre)}）</option>`).join("")}</select></li>`).join("")}</ul></details>` : ""}
+    ${by("unmatched").length ? `<details><summary>${label.unmatched} ${by("unmatched").length} 件</summary><ul class="small">${by("unmatched").map(line).join("")}</ul></details>` : ""}
+    ${by("same").length ? `<p class="muted small">${label.same} ${by("same").length} 件</p>` : ""}
+    <div class="row-wrap"><button class="btn primary" id="pvSave" ${saveN ? "" : "disabled"}>保存（${saveN} 件）</button>
+    <button class="btn" id="pvCancel">破棄</button></div></div>`;
+}
+
+function bindPreview() {
+  document.querySelectorAll("[data-amb]").forEach((sel) => sel.addEventListener("change", (e) => {
+    const it = S.pending.items.find((i) => i.title + "|" + i.diff === e.target.dataset.amb);
+    it.pick = e.target.value;
+    classify(it, me().scores);
+    viewImport();
+  }));
+  $("#pvCancel").addEventListener("click", () => { S.pending = null; viewImport(); });
+  $("#pvSave").addEventListener("click", async () => {
+    const upd = {};
+    for (const i of S.pending.items) if (i.state === "new" || i.state === "up") upd[i.key] = i.score;
+    try {
+      await saveScores(upd);
+      toast(`${Object.keys(upd).length} 件を保存しました`);
+      S.pending = null;
+      S.tab = "frame";
+      render();
+    } catch (e) { toast("保存失敗: " + e.message, 6000); }
+  });
+}
+
+// ---- 設定
+function viewSettings() {
+  if (!isMine()) { S.viewUid = S.user.uid; return render(); }
+  const u = me();
+  $("#main").innerHTML = `
+    <div class="card form">
+      <label>表示名 <input id="nm" value="${esc(u.name)}" maxlength="20"></label>
+      <label>目標レート <input id="tg" type="number" step="0.01" value="${(u.settings?.target ?? DEFAULT_TARGET).toFixed(2)}"></label>
+      <button class="btn primary" id="sv">保存</button>
+    </div>
+    <div class="card"><p class="muted small">ログイン中：${esc(S.user.email)}</p>
+      <button class="btn" id="lo">ログアウト</button></div>`;
+  $("#sv").addEventListener("click", async () => {
+    const name = $("#nm").value.trim() || "名無し";
+    const target = Number($("#tg").value) || DEFAULT_TARGET;
+    try {
+      await setDoc(doc(db, "users", S.user.uid), { name, settings: { target }, updatedAt: serverTimestamp() }, { merge: true });
+      u.name = name; u.settings = { ...u.settings, target };
+      toast("保存しました"); render();
+    } catch (e) { toast("保存失敗: " + e.message, 6000); }
+  });
+  $("#lo").addEventListener("click", () => signOut(auth));
+}
+
+// ---------------------------------------------------------------- 編集
+function bindEdit(root) {
+  if (!isMine()) return;
+  root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openEdit(el.dataset.key)));
+}
+
+function openEdit(key) {
+  const dlg = $("#dlg");
+  let sel = null; // {song, diff}
+  if (key) {
+    const [id, diff] = key.split("|");
+    sel = { song: S.songs.byId.get(id), diff };
+  }
+  const cur = key ? me().scores[key] : null;
+  const draw = () => {
+    dlg.innerHTML = `<form method="dialog" class="form">
+      ${sel ? `<div class="row-wrap">${jacket(sel.song, "th")}<b>${esc(sel.song.title)}</b></div>
+        <label>難易度 <select id="ed">${Object.keys(sel.song.c).map((d) => `<option ${d === sel.diff ? "selected" : ""}>${d}</option>`).join("")}</select></label>`
+      : `<input id="eq" type="search" placeholder="曲名・読み・アーティストで検索"><ul id="er" class="pick"></ul>`}
+      <label>スコア <input id="es" type="number" inputmode="numeric" min="0" max="1010000" value="${cur ?? ""}"></label>
+      <p class="muted small" id="ei"></p>
+      <div class="row-wrap">
+        <button class="btn primary" id="eok" value="ok">保存</button>
+        ${key ? `<button class="btn danger" id="edel" value="del">削除</button>` : ""}
+        <button class="btn" value="cancel">閉じる</button></div></form>`;
+    const info = () => {
+      const s = Number($("#es", dlg).value);
+      const ch = sel?.song.c[$("#ed", dlg)?.value ?? sel?.diff];
+      $("#ei", dlg).textContent = ch && s ? `定数 ${ch.constVal.toFixed(1)} → ${rank(s)} / 単曲レート ${fmt(rate100(ch.constVal, s))}` : "";
+    };
+    $("#es", dlg).addEventListener("input", info);
+    $("#ed", dlg)?.addEventListener("change", info);
+    info();
+    $("#eq", dlg)?.addEventListener("input", (e) => {
+      $("#er", dlg).innerHTML = S.songs.search(e.target.value).map((s) =>
+        `<li data-id="${s.id}">${esc(s.title)} <span class="muted small">${esc(s.artist)}</span></li>`).join("");
+    });
+    $("#er", dlg)?.addEventListener("click", (e) => {
+      const li = e.target.closest("[data-id]");
+      if (!li) return;
+      const song = S.songs.byId.get(li.dataset.id);
+      sel = { song, diff: song.c.MAS ? "MAS" : Object.keys(song.c).pop() };
+      draw();
+    });
+  };
+  draw();
+  dlg.onclose = async () => {
+    const v = dlg.returnValue;
+    if (!sel || (v !== "ok" && v !== "del")) return;
+    const diff = $("#ed", dlg)?.value ?? sel.diff;
+    const newKey = `${sel.song.id}|${diff}`;
+    try {
+      if (v === "del") {
+        if (!confirm("このスコアを削除しますか？")) return;
+        await deleteScore(key);
+        toast("削除しました");
+      } else {
+        const s = Number($("#es", dlg).value);
+        if (!Number.isInteger(s) || s < 0 || s > 1010000) return toast("スコアが不正です");
+        if (key && key !== newKey) await deleteScore(key);
+        await saveScores({ [newKey]: s });
+        toast("保存しました");
+      }
+      render();
+    } catch (e) { toast("失敗: " + e.message, 6000); }
+  };
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- Firestore 書き込み
+async function saveScores(upd) {
+  if (!Object.keys(upd).length) return;
+  await setDoc(doc(db, "users", S.user.uid), { scores: upd, updatedAt: serverTimestamp() }, { merge: true });
+  Object.assign(me().scores, upd);
+}
+
+async function deleteScore(key) {
+  await updateDoc(doc(db, "users", S.user.uid), new FieldPath("scores", key), deleteField(), "updatedAt", serverTimestamp());
+  delete me().scores[key];
+}
+
+// ---------------------------------------------------------------- ブックマークレットからの受け取り
+// URL: ...#import=<z|j><base64url>   z = gzip 圧縮JSON, j = 非圧縮JSON
+async function captureHashImport() {
+  const m = location.hash.match(/^#import=([zj])(.+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const b64 = m[2].replace(/-/g, "+").replace(/_/g, "/");
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    let text;
+    if (m[1] === "z") {
+      const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+      text = await new Response(stream).text();
+    } else text = new TextDecoder().decode(bin);
+    JSON.parse(text);
+    sessionStorage.setItem("pendingImport", text); // ログイン・楽曲読込後に onAuthStateChanged 側で処理
+    if (!auth.currentUser) toast("取込データを受け取りました。ログインするとプレビューを表示します", 5000);
+  } catch (e) { toast("取込データの読み取りに失敗: " + e.message, 6000); }
+}

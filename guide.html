@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#14171f">
+<title>使い方 | CHUNITHM スコア管理</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/guide.js"></script>
+</head>
+<body class="guide">
+<header>
+  <div class="top">
+    <h1>使い方</h1>
+    <a class="btn small-btn" href="./" style="margin-left:auto">← スコア管理へ</a>
+  </div>
+  <nav class="toc">
+    <a href="#copy">コピー</a><a href="#register">登録</a><a href="#run">取込</a><a href="#faq">困ったとき</a>
+  </nav>
+</header>
+<main>
+
+<section class="card intro">
+  <p>CHUNITHM-NET の<b>プレイ履歴</b>からスコアを読み取り、このサイトに取り込むための「ブックマークレット」の使い方です。</p>
+  <ol class="flow">
+    <li><span>1</span>コードをコピー</li>
+    <li><span>2</span>ブックマークに登録<small>（最初の1回だけ）</small></li>
+    <li><span>3</span>CHUNITHM-NET で実行</li>
+  </ol>
+</section>
+
+<!-- ============ STEP 1 ============ -->
+<section class="card" id="copy">
+  <h2 class="step"><span>1</span>ブックマークレットをコピー</h2>
+  <button class="btn primary big-btn" id="copyCode">📋 コードをコピー</button>
+  <p class="ok-msg" id="copyMsg" hidden>✅ コピーしました。次の「2」へ進んでください。</p>
+  <details>
+    <summary class="small">コードを表示（コピーボタンが効かないとき）</summary>
+    <textarea id="code" readonly rows="4"></textarea>
+    <p class="muted small">長押し →「すべてを選択」→「コピー」</p>
+  </details>
+  <div class="pc-only-box" data-dev="pc">
+    <p class="small">PC なら、下のボタンを<b>ブックマークバーへドラッグ</b>するだけで登録できます。</p>
+    <a class="bm-drag" id="dragLink" href="#" onclick="return false">⭐ <span class="bmname"></span></a>
+  </div>
+</section>
+
+<!-- ============ STEP 2 ============ -->
+<section class="card" id="register">
+  <h2 class="step"><span>2</span>ブックマークに登録（最初の1回だけ）</h2>
+  <div class="devtabs" role="tablist">
+    <button data-dev="ios">iPhone<br><small>Safari</small></button>
+    <button data-dev="android">Android<br><small>Chrome</small></button>
+    <button data-dev="pc">PC<br><small>Chrome / Edge</small></button>
+  </div>
+
+  <ol class="steps" data-dev="ios">
+    <li>Safari でこのページを開いたまま、下の <b>共有ボタン</b>（□に↑）をタップ</li>
+    <li>「<b>ブックマークを追加</b>」→ 名前を「<b class="bmname"></b>」に変えて「保存」</li>
+    <li>下の <b>📖 ブックマークボタン</b> → 右下の「<b>編集</b>」→ いま作った「<span class="bmname"></span>」をタップ</li>
+    <li>アドレス欄（URL）の中身を<b>全部消して</b>、手順1でコピーしたコードを<b>貼り付け</b></li>
+    <li>「完了」をタップ</li>
+  </ol>
+  <ol class="steps" data-dev="android">
+    <li>Chrome でこのページを開いたまま、右上の <b>︙</b> → <b>☆</b>（ブックマークに追加）をタップ</li>
+    <li>画面下に出る「<b>編集</b>」をタップ（見逃したら ︙ →「ブックマーク」から該当のものを長押し →「編集」）</li>
+    <li>名前を「<b class="bmname"></b>」に変える</li>
+    <li>URL 欄の中身を<b>全部消して</b>、手順1でコピーしたコードを<b>貼り付け</b></li>
+    <li>左上の ← で戻ると保存されます</li>
+  </ol>
+  <ol class="steps" data-dev="pc">
+    <li>手順1の「⭐ <span class="bmname"></span>」ボタンを<b>ブックマークバーへドラッグ</b><br>
+      <small class="muted">ブックマークバーが見えないときは Ctrl+Shift+B（Mac は ⌘+Shift+B）</small></li>
+    <li class="muted small">ドラッグできない場合：ブックマークバーで右クリック →「ページを追加」→ 名前に「<span class="bmname"></span>」、URL にコピーしたコードを貼り付け</li>
+  </ol>
+
+  <div class="test-box">
+    <p class="small"><b>登録できたかテスト</b>：このページを開いたまま、登録したブックマークレットを<span data-dev="android">（手順3と同じく<b>アドレスバーから</b>）</span>実行してください。
+      「✅ 正しく登録されています」と表示されれば成功です。</p>
+  </div>
+</section>
+
+<!-- ============ STEP 3 ============ -->
+<section class="card" id="run">
+  <h2 class="step"><span>3</span>CHUNITHM-NET で実行（毎回）</h2>
+  <ol class="steps">
+    <li><a class="btn" href="" id="playlogLink" target="_blank" rel="noopener">CHUNITHM-NET のプレイ履歴を開く ↗</a><br>
+      <small class="muted">ログインを求められたらログインし、「プレイ履歴」ページを表示します</small></li>
+    <li>
+      <span data-dev="ios">📖 ブックマークボタン → 「<b class="bmname"></b>」をタップ<br>
+        <small class="muted">またはアドレスバーに「<span class="bmname"></span>」と入力して候補をタップ</small></span>
+      <span data-dev="android"><b>アドレスバー</b>をタップして「<b class="bmname"></b>」と入力 → 候補に出るブックマーク（☆付き）をタップ<br>
+        <small class="warn">※ ブックマーク一覧から開いても動きません。必ずアドレスバーから</small></span>
+      <span data-dev="pc">ブックマークバーの「<b class="bmname"></b>」をクリック</span>
+    </li>
+    <li>画面下に出るパネルで「<b>プレイ履歴（直近50件）から取得</b>」をタップ</li>
+    <li>「○件取得しました。移動しますか？」→ <b>OK</b></li>
+    <li>このサイトに戻り、取込プレビューが出るので内容を確認して「<b>保存</b>」<br>
+      <small class="muted">ログインしていなければ、ログイン後にプレビューが出ます</small></li>
+  </ol>
+  <div class="tip">
+    <p class="small">💡 プレイ履歴には<b>直近50プレイ</b>しか残りません。遊んだ日のうちに取り込むのがおすすめです。</p>
+    <p class="small">💡 パネルの「全難易度のハイスコアを取得（実験的）」は、全曲のベストスコアをまとめて取得する機能です（1分ほどかかります）。</p>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="card" id="faq">
+  <h2>困ったとき</h2>
+  <details><summary>タップしても何も起きない</summary>
+    <ul class="small">
+      <li><b>Android</b>：ブックマーク一覧から開くと動きません。アドレスバーに名前を入力し、候補から選んでください。</li>
+      <li>登録した URL が <code>javascript:</code> で始まっているか確認してください（貼り付け時に先頭が消えることがあります）。</li>
+      <li>コードが途中で切れていないか確認してください（最後が <code>(document)</code> で終わっていれば OK）。</li>
+    </ul></details>
+  <details><summary>「CHUNITHM-NET にログインした状態で実行してください」と出る</summary>
+    <p class="small">CHUNITHM-NET 以外のページで実行しています。プレイ履歴ページを開いてから実行してください。</p></details>
+  <details><summary>「プレイ履歴から取得」ボタンが灰色で押せない</summary>
+    <p class="small">プレイ履歴ページ以外で実行しています。パネルのリンクからプレイ履歴を開き、もう一度実行してください。</p></details>
+  <details><summary>サイトに戻ったのにプレビューが出ない</summary>
+    <p class="small">ログイン画面が出ていればログインしてください。ログイン後に自動でプレビューが表示されます。</p></details>
+  <details><summary>「楽曲マスタに見つからない」曲がある</summary>
+    <p class="small">新曲が楽曲データにまだ反映されていない可能性があります（楽曲データは毎日朝6時に自動更新）。翌日以降にもう一度取り込んでください。</p></details>
+  <details><summary>「全難易度のハイスコア」が 0 件になる</summary>
+    <p class="small">実験的な機能のため、CHUNITHM-NET の仕様によっては動きません。「プレイ履歴から取得」を使ってください。</p></details>
+  <details><summary>サイトを更新したらブックマークレットも登録し直す？</summary>
+    <p class="small">不要です。ブックマークレットは毎回サイト上の最新の処理を読み込みます。</p></details>
+</section>
+
+</main>
+<div id="toast"></div>
+</body>
+</html>

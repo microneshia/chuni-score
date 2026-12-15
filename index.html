@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#14171f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>CHUNITHM スコア管理</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>CHUNITHM</h1>
+    <div class="rate">RATING <b id="rating">-</b></div>
+    <select id="viewSel" class="auth-only" aria-label="表示するユーザー"></select>
+    <a href="guide.html" class="help" title="使い方">？</a>
+  </div>
+  <nav id="tabs" class="auth-only">
+    <button data-tab="frame">枠</button>
+    <button data-tab="list">一覧</button>
+    <button data-tab="sug">提案</button>
+    <button data-tab="cmp">比較</button>
+    <button data-tab="import" class="mine-only">取込</button>
+    <button data-tab="settings" class="mine-only">設定</button>
+  </nav>
+</header>
+<main>
+  <div class="card center guest-only">
+    <p>自分と友人専用のスコア管理サイトです。</p>
+    <button id="login" class="btn primary">Google でログイン</button>
+    <a class="guide-link" href="guide.html">📘 使い方・ブックマークレットの登録方法</a>
+  </div>
+  <div id="main"></div>
+</main>
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+</body>
+</html>
