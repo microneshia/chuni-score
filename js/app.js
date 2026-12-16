@@ -250,7 +250,7 @@ const ASC_FIRST = new Set(["title"]);   // 最初に押したとき昇順にす�
 const sortTh = (st, key, label) => {
   const on = st.sort === key;
   return `<th aria-sort="${on ? (st.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="th-sort${on ? " on" : ""}" ` +
-    `data-sort="${key}">${label}<span class="ar">${on ? (st.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`;
+    `data-sort="${key}" title="${label}"><span class="lbl">${label}</span><span class="ar">${on ? (st.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`;
 };
 function bindSortHead(root, st, redraw) {
   root.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
@@ -425,7 +425,7 @@ function viewCompare() {
       <div><span class="muted">${esc(B.name)}</span><b class="big">${rateHtml(fb.total)}</b></div>
       <div class="wide">共通 ${both.length} 譜面：<b class="win">${win} 勝</b> / <b class="lose">${lose} 敗</b> / ${both.length - win - lose} 分</div>
     </div>
-    <table class="tbl"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "a", esc(A.name))}${sortTh(st, "b", esc(B.name))}${sortTh(st, "delta", "差")}</tr></thead><tbody>
+    <table class="tbl cmp"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "a", esc(A.name))}${sortTh(st, "b", esc(B.name))}${sortTh(st, "delta", "差")}</tr></thead><tbody>
     ${rows.slice(0, 500).map((r) => `<tr data-key="${esc(r.key)}">
       <td>${jacket(r.song, "th")}</td><td>${diffBadge(r.diff)} ${esc(r.song.title)}</td><td>${constTxt(r)}</td>
       <td>${num(r.a)}</td><td>${num(r.b)}</td>
