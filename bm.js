@@ -95,31 +95,68 @@
   // ランキング → 楽曲別 → 難易度 の一覧（曲名・レベル・曲番号のみ）から対象の譜面を選び、
   // 各譜面のランキング詳細ページにある「HIGH SCORE」を1件ずつ読む。未プレイは 0 になっている。
   const RANK_DIFFS = [["Basic", "BAS"], ["Advanced", "ADV"], ["Expert", "EXP"], ["Master", "MAS"], ["Ultima", "ULT"]];
-  // レベル画像 level_N.png の N → 表示レベル（7 以降は 7, 7+, 8, 8+, … と2段ずつ）
-  const levelName = (n) => (n <= 6 ? String(n) : `${7 + Math.floor((n - 7) / 2)}${(n - 7) % 2 ? "+" : ""}`);
+  // レベル画像 level_N.png の N → 表示レベル。全譜面の定数と照合して確認済み
+  // N = 0〜5 が 1〜6、N = 6 以降は 7, 7+, 8, 8+, … と2段ずつで、N = 24 が 16
+  const LEVEL_MAX = 24;
+  const levelName = (n) => (n <= 5 ? String(n + 1) : `${7 + Math.floor((n - 6) / 2)}${(n - 6) % 2 ? "+" : ""}`);
   const levelOf = (form) => {
     const img = form.querySelector(".music_level_name img");
     const m = ((img && img.getAttribute("src")) || "").match(/level_(\d+)\.png/);
-    return m ? Number(m[1]) : 0;
+    return m ? Number(m[1]) : -1;
   };
 
   function rankingOptions() {
     const box = document.createElement("div");
     box.id = "csm-rk";
     box.style.cssText = "border-top:1px solid rgba(255,255,255,.2);margin-top:8px;padding-top:8px;font-size:13px";
-    const lv = [];
-    for (let n = 13; n <= 24; n++) lv.push(`<option value="${n}" ${n === 21 ? "selected" : ""}>${levelName(n)} 以上</option>`);
+    const lvOpts = (sel) => {
+      const o = [];
+      for (let n = 0; n <= LEVEL_MAX; n++) o.push(`<option value="${n}" ${n === sel ? "selected" : ""}>${levelName(n)}</option>`);
+      return o.join("");
+    };
+    const sel = "color:#000;font-size:14px";
+    const radio = (v, label, on) => `<label style="margin-right:10px;white-space:nowrap"><input type="radio" name="csm-flt" value="${v}" ` +
+      `${on ? "checked" : ""}> ${label}</label>`;
     box.innerHTML =
       `<div style="margin-bottom:4px">取得する難易度</div>` +
       RANK_DIFFS.map(([k, d]) => `<label style="margin-right:8px;white-space:nowrap"><input type="checkbox" value="${k}" ` +
         `${d === "MAS" || d === "ULT" ? "checked" : ""}> ${d}</label>`).join("") +
-      `<div style="margin:6px 0">レベル <select id="csm-lv" style="color:#000;font-size:14px">${lv.join("")}</select></div>` +
-      `<div style="font-size:11px;opacity:.75">1譜面ずつ約1秒間隔で読み込みます。範囲を広げると時間がかかります。</div>` +
+      `<div style="margin:6px 0">レベル <select id="csm-lv" style="${sel}">${lvOpts(20)}</select> 〜 ` +
+      `<select id="csm-lv2" style="${sel}">${lvOpts(LEVEL_MAX)}</select></div>` +
+      `<div style="margin:6px 0">${radio("all", "すべて", true)}${radio("new", "未登録")}${radio("reg", "登録済み")}</div>` +
+      `<div style="margin:6px 0">間隔 <select id="csm-wait" style="${sel}">` +
+      [[100, "0.1秒"], [300, "0.3秒"], [500, "0.5秒"], [1000, "1秒"]].map(([v, l]) =>
+        `<option value="${v}" ${v === 100 ? "selected" : ""}>${l}</option>`).join("") + `</select></div>` +
+      `<div style="font-size:11px;opacity:.75">1譜面ずつ順番に読み込みます。エラーが続くときは間隔を長くしてください。` +
+      `未登録・登録済みで絞るときは、サイトの登録状況を確認する小さなウィンドウが開きます。</div>` +
       btn("csm-rk-go", "この条件で取得を開始");
     return box;
   }
 
-  async function fetchRanking(diffKeys, minLevel, status, setStop) {
+  // サイトの bridge.html をポップアップで開き、登録済みの「公式の曲番号|難易度」一覧を受け取る。
+  // ポップアップを止められないよう、ボタンを押した処理の中で await より前に呼ぶこと
+  function requestRegistered(status) {
+    const origin = new URL(SITE).origin;
+    const w = window.open(SITE + "bridge.html", "csm-bridge", "width=420,height=560");
+    if (!w) return Promise.reject(new Error("ポップアップがブロックされました。許可してから、もう一度実行してください"));
+    status("サイトで登録状況を確認中… 開いたウィンドウでログインを求められたらログインしてください");
+    return new Promise((resolve, reject) => {
+      const done = () => { clearTimeout(timer); window.removeEventListener("message", onMsg); };
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error("サイトから登録状況を受け取れませんでした。サイトにログインしてから、もう一度実行してください"));
+      }, 180000);
+      function onMsg(e) {
+        if (e.origin !== origin || !e.data) return;
+        if (e.data.type === "csm-registered") { done(); resolve(new Set(e.data.keys)); }
+        else if (e.data.type === "csm-error") { done(); reject(new Error(e.data.message)); }
+      }
+      window.addEventListener("message", onMsg);
+    });
+  }
+
+  // filter: "all" すべて / "new" 未登録 / "reg" 登録済み。registered はサイトの登録済み一覧（"all" のときは null）
+  async function fetchRanking(diffKeys, minLevel, maxLevel, filter, registered, wait, status, setStop) {
     status("ランキングのページを確認中…");
     const top = await getDoc(BASE + "ranking/");
     const tokenEl = top.doc.querySelector('input[name="token"]');
@@ -135,16 +172,22 @@
       page.doc.querySelectorAll("form").forEach((f) => {
         const t = f.querySelector(".music_title");
         if (!t || !/sendRankingDetail/.test(f.getAttribute("action") || "")) return;
-        if (levelOf(f) < minLevel) return;
+        const lv = levelOf(f);
+        if (lv < minLevel || lv > maxLevel) return;
         const params = new URLSearchParams();
         f.querySelectorAll("input[name]").forEach((i) => params.set(i.name, i.value));
+        if (registered) {
+          const isReg = registered.has(`${params.get("idx")}|${diff}`);
+          if ((filter === "new" && isReg) || (filter === "reg" && !isReg)) return;
+        }
         targets.push({ title: t.textContent.trim(), diff, url: new URL(f.getAttribute("action"), page.res.url).href, params });
       });
-      await sleep(1000);
+      await sleep(Math.max(wait, 300));
     }
     if (!targets.length) { status("条件に合う譜面がありませんでした"); return null; }
 
-    const min = Math.ceil(targets.length * 1.1 / 60);
+    // 1譜面あたり、応答の待ち時間 約0.2秒 + 間隔
+    const min = Math.max(1, Math.round(targets.length * (wait + 200) / 60000));
     if (!confirm(`${targets.length} 譜面を1件ずつ読み込みます。約 ${min} 分かかります。\n途中で「中断して取り込む」を押すと、そこまでの分を取り込めます。開始しますか？`)) {
       status("キャンセルしました");
       return null;
@@ -153,15 +196,35 @@
     // 2) 1譜面ずつ詳細を読む（サーバー側で状態を持つため並列にはしない）
     let stop = false;
     setStop(() => { stop = true; });
+    // 詳細ページを読み、HIGH SCORE 欄があればその値（未プレイは 0）を返す。欄が無いときはエラー扱い
+    const readScore = async (t) => {
+      const d = await getDoc(t.url, t.params.toString());
+      const s = d.doc.querySelector(".rank_playdata_highscore .text_b");
+      if (!s) throw new Error("ランキングの詳細ページを読めませんでした");
+      return parseScore(s.textContent) || 0;
+    };
     const out = [];
+    let failed = "";
     for (let i = 0; i < targets.length && !stop; i++) {
       const t = targets[i];
       status(`${i + 1} / ${targets.length} 読み込み中… スコアあり ${out.length} 件`);
-      const d = await getDoc(t.url, t.params.toString());
-      const s = d.doc.querySelector(".rank_playdata_highscore .text_b");
-      const score = s ? parseScore(s.textContent) : null;
+      let score;
+      try { score = await readScore(t); }
+      catch (e) {
+        // 一度だけ少し待ってやり直す。ログイン切れはやり直さない
+        if (/ログイン/.test(e.message)) { failed = e.message; break; }
+        status(`読み込みに失敗したので、3秒待ってやり直します… ${i + 1} / ${targets.length}`);
+        await sleep(3000);
+        try { score = await readScore(t); }
+        catch (e2) { failed = e2.message; break; }
+      }
       if (score) out.push([t.title, t.diff, score]);
-      await sleep(800);
+      await sleep(wait);
+    }
+    if (failed) {
+      status(`${failed}。ここまでのスコアあり ${out.length} 件`);
+      if (!out.length || !confirm(`${failed}。\nここまでに読めた ${out.length} 件を取り込みますか？`)) return null;
+      return out;
     }
     status(`${stop ? "中断しました。" : ""}スコアあり ${out.length} 件`);
     return out;
@@ -234,11 +297,19 @@
     box.querySelector("#csm-rk-go").onclick = run(async () => {
       const keys = [...box.querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value);
       if (!keys.length) { status("難易度を1つ以上選んでください"); return; }
-      const minLevel = Number(box.querySelector("#csm-lv").value);
+      let minLevel = Number(box.querySelector("#csm-lv").value);
+      let maxLevel = Number(box.querySelector("#csm-lv2").value);
+      if (minLevel > maxLevel) [minLevel, maxLevel] = [maxLevel, minLevel];
+      const filter = box.querySelector('input[name="csm-flt"]:checked').value;
+      // ポップアップはここで開く（await より前でないとブロックされる）
+      const registeredP = filter === "all" ? Promise.resolve(null) : requestRegistered(status);
+      const registered = await registeredP;
+      if (registered) status(`サイトの登録済み ${registered.size} 譜面を受け取りました`);
       let stopFn = null;
       const stopBtn = document.createElement("div");
       stopBtn.innerHTML = btn("csm-stop", "中断して取り込む");
-      const out = await fetchRanking(keys, minLevel, status, (fn) => {
+      const wait = Number(box.querySelector("#csm-wait").value);
+      const out = await fetchRanking(keys, minLevel, maxLevel, filter, registered, wait, status, (fn) => {
         stopFn = fn;
         panel.querySelector("#csm-st").after(stopBtn);
         stopBtn.querySelector("button").onclick = () => { stopFn(); stopBtn.querySelector("button").disabled = true; };
