@@ -13,7 +13,7 @@
     return;
   }
   if (!/chunithm-net\.com$/.test(location.hostname)) {
-    alert("CHUNITHM-NET（new.chunithm-net.com）にログインした状態で実行してください。");
+    alert("CHUNITHM-NET にログインした状態で実行してください。");
     return;
   }
   if (document.getElementById("csm-panel")) return;
@@ -30,7 +30,38 @@
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // プレイ履歴（拡張機能と同じ抽出ロジック）
+  // プレイ結果のアイコン → ラベル。CHUNITHM-NET の images/icon_*.png の実在を確認済み
+  // ランク（icon_rank_N）はスコアから分かり、icon_task は課題曲の印なので読まない
+  const CLEAR_ICON = { failed: "FAILED", clear: "CLEAR", hard: "HARD", brave: "BRAVE", absolute: "ABSOLUTE",
+    absolutep: "ABSOLUTE+", catastrophy: "CATASTROPHY" };
+  const COMBO_ICON = { fullcombo: "FC", alljustice: "AJ", alljusticecritical: "AJC" };
+  const CHAIN_ICON = { fullchain2: "GOLD", fullchain: "PLATINUM", fullchain_r: "RAINBOW" };
+  const CLEAR_ORDER = ["FAILED", "CLEAR", "HARD", "BRAVE", "ABSOLUTE", "ABSOLUTE+", "CATASTROPHY"];
+  const COMBO_ORDER = ["FC", "AJ", "AJC"];
+  const CHAIN_ORDER = ["GOLD", "PLATINUM", "RAINBOW"];
+  function labelsOf(box) {
+    const L = {};
+    box.querySelectorAll(".play_musicdata_icon img").forEach((img) => {
+      const m = (img.getAttribute("src") || "").match(/icon_([a-z0-9_]+)\.png/i);
+      if (!m) return;
+      const k = m[1].toLowerCase();
+      if (CLEAR_ICON[k]) L.clear = CLEAR_ICON[k];
+      else if (COMBO_ICON[k]) L.combo = COMBO_ICON[k];
+      else if (CHAIN_ICON[k]) L.chain = CHAIN_ICON[k];
+    });
+    return L;
+  }
+  // 同じ譜面のラベルは、それぞれ良いほうを残す
+  const better = (order, a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a);
+  function mergeLabels(a, b) {
+    const out = Object.assign({}, a);
+    if (b.clear) out.clear = a.clear ? better(CLEAR_ORDER, a.clear, b.clear) : b.clear;
+    if (b.combo) out.combo = a.combo ? better(COMBO_ORDER, a.combo, b.combo) : b.combo;
+    if (b.chain) out.chain = a.chain ? better(CHAIN_ORDER, a.chain, b.chain) : b.chain;
+    return out;
+  }
+
+  // プレイ履歴（拡張機能と同じ抽出ロジック）。1件 = [曲名, 難易度, スコア, ラベル]
   function parsePlaylog(doc) {
     const out = [];
     let skipped = 0;
@@ -41,60 +72,113 @@
       const diff = diffFromImg(b.querySelector(".play_track_result img"));
       const score = parseScore(s.textContent);
       if (!diff) { skipped++; return; }               // WORLD'S END 等
-      if (score !== null) out.push([t.textContent.trim(), diff, score]);
+      if (score !== null) out.push([t.textContent.trim(), diff, score, labelsOf(b)]);
     });
     return { out, skipped };
   }
 
-  // 楽曲別レコード一覧（ジャンル別/レベル別ページ）。※ 実機未検証
-  function parseMusicList(doc, fallbackDiff) {
-    const out = [];
-    doc.querySelectorAll(".musiclist_box").forEach((b) => {
-      const t = b.querySelector(".music_title");
-      const s = b.querySelector(".play_musicdata_highscore .text_b") || b.querySelector(".text_b");
-      if (!t || !s) return;                             // 未プレイ
-      const m = (b.className || "").match(/bg_(basic|advanced|expert|master|ultima)/);
-      const diff = m ? DIFF_MAP[m[1]] : fallbackDiff;
-      const score = parseScore(s.textContent);
-      if (diff && score) out.push([t.textContent.trim(), diff, score]);
-    });
-    return out;
-  }
-
-  function token() {
-    const c = document.cookie.match(/(?:^|;\s*)_t=([^;]+)/);
-    if (c) return decodeURIComponent(c[1]);
-    const i = document.querySelector('input[name="token"]');
-    return i ? i.value : "";
-  }
-
-  // 全難易度のハイスコアを取得（※ 実験的・実機未検証）
-  async function fetchAll(status) {
-    const t = token();
-    if (!t) throw new Error("トークンが見つかりません（CHUNITHM-NETにログインしてから実行してください）");
-    const list = [["sendBasic", "BAS"], ["sendAdvanced", "ADV"], ["sendExpert", "EXP"], ["sendMaster", "MAS"], ["sendUltima", "ULT"]];
-    const all = [];
-    for (const [path, diff] of list) {
-      status(`${diff} を取得中…（${all.length}件）`);
-      const res = await fetch(BASE + "record/musicGenre/" + path, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: "genre=99&token=" + encodeURIComponent(t),
-      });
-      const html = await res.text();
-      const got = parseMusicList(new DOMParser().parseFromString(html, "text/html"), diff);
-      all.push(...got);
-      await sleep(1000); // サーバーに負荷をかけないよう間隔をあける
+  // ページを取得して DOM にする
+  async function getDoc(url, body) {
+    const res = await fetch(url, body
+      ? { method: "POST", credentials: "include", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body }
+      : { credentials: "include", cache: "no-cache" });
+    if (res.status === 503) throw new Error("CHUNITHM-NET はメンテナンス中です");
+    const html = await res.text();
+    if (html.includes("再度ログインしてください")) {
+      throw new Error("CHUNITHM-NET のログインが切れています。ログインし直してから実行してください");
     }
-    return all;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return { res, doc, html };
+  }
+
+  // ------------------------------------------------------------ ランキングから取得（無料コースでも使える）
+  // ランキング → 楽曲別 → 難易度 の一覧（曲名・レベル・曲番号のみ）から対象の譜面を選び、
+  // 各譜面のランキング詳細ページにある「HIGH SCORE」を1件ずつ読む。未プレイは 0 になっている。
+  const RANK_DIFFS = [["Basic", "BAS"], ["Advanced", "ADV"], ["Expert", "EXP"], ["Master", "MAS"], ["Ultima", "ULT"]];
+  // レベル画像 level_N.png の N → 表示レベル（7 以降は 7, 7+, 8, 8+, … と2段ずつ）
+  const levelName = (n) => (n <= 6 ? String(n) : `${7 + Math.floor((n - 7) / 2)}${(n - 7) % 2 ? "+" : ""}`);
+  const levelOf = (form) => {
+    const img = form.querySelector(".music_level_name img");
+    const m = ((img && img.getAttribute("src")) || "").match(/level_(\d+)\.png/);
+    return m ? Number(m[1]) : 0;
+  };
+
+  function rankingOptions() {
+    const box = document.createElement("div");
+    box.id = "csm-rk";
+    box.style.cssText = "border-top:1px solid rgba(255,255,255,.2);margin-top:8px;padding-top:8px;font-size:13px";
+    const lv = [];
+    for (let n = 13; n <= 24; n++) lv.push(`<option value="${n}" ${n === 21 ? "selected" : ""}>${levelName(n)} 以上</option>`);
+    box.innerHTML =
+      `<div style="margin-bottom:4px">取得する難易度</div>` +
+      RANK_DIFFS.map(([k, d]) => `<label style="margin-right:8px;white-space:nowrap"><input type="checkbox" value="${k}" ` +
+        `${d === "MAS" || d === "ULT" ? "checked" : ""}> ${d}</label>`).join("") +
+      `<div style="margin:6px 0">レベル <select id="csm-lv" style="color:#000;font-size:14px">${lv.join("")}</select></div>` +
+      `<div style="font-size:11px;opacity:.75">1譜面ずつ約1秒間隔で読み込みます。範囲を広げると時間がかかります。</div>` +
+      btn("csm-rk-go", "この条件で取得を開始");
+    return box;
+  }
+
+  async function fetchRanking(diffKeys, minLevel, status, setStop) {
+    status("ランキングのページを確認中…");
+    const top = await getDoc(BASE + "ranking/");
+    const tokenEl = top.doc.querySelector('input[name="token"]');
+    if (!tokenEl) throw new Error("ランキングのページを読めませんでした。CHUNITHM-NET にログインし直してから実行してください");
+
+    // 1) 難易度ごとの一覧から対象譜面を集める
+    const targets = [];
+    for (const key of diffKeys) {
+      const diff = RANK_DIFFS.find(([k]) => k === key)[1];
+      status(`${diff} の曲一覧を取得中…`);
+      const body = new URLSearchParams({ genre: "99", token: tokenEl.value }).toString();
+      const page = await getDoc(BASE + "ranking/send" + key, body);
+      page.doc.querySelectorAll("form").forEach((f) => {
+        const t = f.querySelector(".music_title");
+        if (!t || !/sendRankingDetail/.test(f.getAttribute("action") || "")) return;
+        if (levelOf(f) < minLevel) return;
+        const params = new URLSearchParams();
+        f.querySelectorAll("input[name]").forEach((i) => params.set(i.name, i.value));
+        targets.push({ title: t.textContent.trim(), diff, url: new URL(f.getAttribute("action"), page.res.url).href, params });
+      });
+      await sleep(1000);
+    }
+    if (!targets.length) { status("条件に合う譜面がありませんでした"); return null; }
+
+    const min = Math.ceil(targets.length * 1.1 / 60);
+    if (!confirm(`${targets.length} 譜面を1件ずつ読み込みます。約 ${min} 分かかります。\n途中で「中断して取り込む」を押すと、そこまでの分を取り込めます。開始しますか？`)) {
+      status("キャンセルしました");
+      return null;
+    }
+
+    // 2) 1譜面ずつ詳細を読む（サーバー側で状態を持つため並列にはしない）
+    let stop = false;
+    setStop(() => { stop = true; });
+    const out = [];
+    for (let i = 0; i < targets.length && !stop; i++) {
+      const t = targets[i];
+      status(`${i + 1} / ${targets.length} 読み込み中… スコアあり ${out.length} 件`);
+      const d = await getDoc(t.url, t.params.toString());
+      const s = d.doc.querySelector(".rank_playdata_highscore .text_b");
+      const score = s ? parseScore(s.textContent) : null;
+      if (score) out.push([t.title, t.diff, score]);
+      await sleep(800);
+    }
+    status(`${stop ? "中断しました。" : ""}スコアあり ${out.length} 件`);
+    return out;
   }
 
   // ------------------------------------------------------------ 送信
   async function send(records, src) {
     // 同じ曲・同じ難易度は最高スコアだけ残す
     const best = new Map();
-    records.forEach((r) => { const k = r[0] + "|" + r[1]; if (!best.has(k) || best.get(k)[2] < r[2]) best.set(k, r); });
-    records = Array.from(best.values());
+    records.forEach((r) => {
+      const k = r[0] + "|" + r[1];
+      const cur = best.get(k);
+      if (!cur) { best.set(k, r.slice()); return; }
+      if (r[2] > cur[2]) cur[2] = r[2];
+      if (r[3]) cur[3] = mergeLabels(cur[3] || {}, r[3]);
+    });
+    records = Array.from(best.values()).map((r) => (r[3] && Object.keys(r[3]).length ? r : r.slice(0, 3)));
     if (!records.length) { status("取得できたスコアが 0 件でした。"); return; }
     const json = JSON.stringify({ v: 1, src, at: new Date().toISOString(), r: records });
     let bytes = new TextEncoder().encode(json), kind = "j";
@@ -113,7 +197,6 @@
 
   // ------------------------------------------------------------ UI
   const onPlaylog = document.querySelectorAll(".play_musicdata_title").length > 0;
-  const onList = document.querySelectorAll(".musiclist_box").length > 0;
 
   const panel = document.createElement("div");
   panel.id = "csm-panel";
@@ -124,10 +207,9 @@
     `font-size:14px;font-weight:bold;color:#fff;background:${enabled ? "#ff5a00" : "#555"}">${label}</button>`;
   panel.innerHTML =
     `<div style="font-weight:bold;margin-bottom:4px">スコア取込</div>` +
-    btn("csm-log", "プレイ履歴（直近50件）から取得", onPlaylog) +
-    (onPlaylog ? "" : `<div style="font-size:12px;opacity:.8">→ <a style="color:#8cf" href="${BASE}record/playlog">プレイ履歴ページを開く</a>（開いたらもう一度実行）</div>`) +
-    btn("csm-page", "表示中の楽曲一覧から取得", onList) +
-    btn("csm-all", "全難易度のハイスコアを取得（実験的）") +
+    btn("csm-log", "プレイ履歴から取得", onPlaylog) +
+    (onPlaylog ? "" : `<div style="font-size:12px;opacity:.8">→ <a style="color:#8cf" href="${BASE}record/playlog">プレイ履歴ページ</a>を開いて、もう一度実行してください</div>`) +
+    btn("csm-rank", "ランキングから取得") +
     `<div id="csm-st" style="font-size:12px;opacity:.85;min-height:1.5em"></div>` +
     `<button id="csm-x" style="background:none;border:0;color:#aaa;width:100%;padding:6px">閉じる</button>`;
   document.body.appendChild(panel);
@@ -142,21 +224,27 @@
   panel.querySelector("#csm-x").onclick = () => panel.remove();
   panel.querySelector("#csm-log").onclick = run(async () => {
     const { out, skipped } = parsePlaylog(document);
-    status(`${out.length} 件（WORLD'S END等 ${skipped} 件は対象外）`);
+    status(`${out.length} 件取得。WORLD'S END などの ${skipped} 件は対象外です`);
     await send(out, "playlog");
   });
-  panel.querySelector("#csm-page").onclick = run(async () => {
-    const out = parseMusicList(document, "");
-    status(`${out.length} 件`);
-    await send(out, "page");
-  });
-  panel.querySelector("#csm-all").onclick = run(async () => {
-    const out = await fetchAll(status);
-    if (!out.length) {
-      status("0 件でした。CHUNITHM-NET の仕様が想定と違う可能性があります。プレイ履歴から取得をお使いください。");
-      return;
-    }
-    status(`${out.length} 件取得`);
-    await send(out, "all");
-  });
+  panel.querySelector("#csm-rank").onclick = () => {
+    if (panel.querySelector("#csm-rk")) return;
+    const box = rankingOptions();
+    panel.querySelector("#csm-st").before(box);
+    box.querySelector("#csm-rk-go").onclick = run(async () => {
+      const keys = [...box.querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value);
+      if (!keys.length) { status("難易度を1つ以上選んでください"); return; }
+      const minLevel = Number(box.querySelector("#csm-lv").value);
+      let stopFn = null;
+      const stopBtn = document.createElement("div");
+      stopBtn.innerHTML = btn("csm-stop", "中断して取り込む");
+      const out = await fetchRanking(keys, minLevel, status, (fn) => {
+        stopFn = fn;
+        panel.querySelector("#csm-st").after(stopBtn);
+        stopBtn.querySelector("button").onclick = () => { stopFn(); stopBtn.querySelector("button").disabled = true; };
+      }).finally(() => stopBtn.remove());
+      if (out && out.length) await send(out, "ranking");
+      else if (out) status("スコアのある譜面がありませんでした");
+    });
+  };
 })();
