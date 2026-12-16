@@ -286,3 +286,27 @@ code{background:var(--sunk);border:1px solid var(--line);padding:0 4px;border-ra
 /* 数字とロゴは Barlow Semi Condensed */
 .brand,.landing-title,.rv,.rate b,.meta b,.cst,.jwrap .rt,.jwrap .no,.sum b,.big,.tbl td:nth-child(n+3),input[type=number]{
   font-family:var(--f-num)}
+
+/* ================================================================ 楽曲の詳細 */
+dialog{max-height:90vh;overflow:auto}
+.dt h3{margin:18px 0 6px;font-size:13px;color:var(--mut);font-weight:500}
+.dt-head{display:flex;gap:12px;align-items:flex-start}
+.dt-jk{width:84px;height:84px;flex:none;border-radius:6px;object-fit:cover;display:block;background:var(--sunk)}
+.dt-meta{flex:1;min-width:0}
+.dt-meta p{margin:0 0 4px}
+.dt-title{font-size:16px;font-weight:700;line-height:1.35}
+.dt-chart{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px}
+.dt-x{flex:none;font-size:16px}
+.dt-me{margin-top:14px;padding:12px;border-radius:8px;background:var(--sunk)}
+.dt-me p{margin:4px 0 0}
+.dt-score{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.dt-score b{font-family:var(--f-num);font-size:24px;font-weight:700}
+.dtbl{width:100%;border-collapse:collapse;font-size:13px}
+.dtbl td{padding:7px 4px;border-top:1px solid var(--line);vertical-align:middle}
+.dtbl td.n{font-family:var(--f-num);white-space:nowrap}
+.dtbl tr.is-me td:first-child{font-weight:700}
+.dtbl tr.is-cur td{background:var(--sunk)}
+.dtbl tr.is-link{cursor:pointer}.dtbl tr.is-link:hover td{background:var(--sunk)}
+.dt-actions{margin-top:16px;justify-content:flex-end}
+.nw{white-space:nowrap}
+dialog [tabindex="-1"]:focus{outline:none}

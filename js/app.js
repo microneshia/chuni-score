@@ -187,7 +187,7 @@ function viewFrame() {
     <div class="grid">${f.best.map(card).join("") || `<p class="muted">データがありません</p>`}</div>
     <h2>新曲枠 <small>(${f.neu.length}/20)</small></h2>
     <div class="grid">${f.neu.map(card).join("") || `<p class="muted">データがありません</p>`}</div>`;
-  bindEdit($("#main"));
+  bindDetail($("#main"));
 }
 
 // ---- スコア一覧
@@ -236,7 +236,7 @@ function viewList() {
   $("#ld").addEventListener("change", (e) => { st.diff = e.target.value; re(); });
   $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; re(); });
   $("#add")?.addEventListener("click", () => openEdit(null));
-  bindEdit($("#main"));
+  bindDetail($("#main"));
 }
 
 function diffSelect(id, val, allLabel = "全難易度") {
@@ -295,7 +295,7 @@ function viewSuggest() {
     $(id).addEventListener(ev, (e) => { st[k] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); viewSuggest(); });
   bind("#sf", "frame"); bind("#sb", "basis"); bind("#sd", "diff"); bind("#sx", "exclude");
   bind("#smin", "min", Number); bind("#smax", "max", Number); bind("#sl", "limit", (v) => Math.max(1, Number(v) || 30));
-  bindEdit($("#main"));
+  bindDetail($("#main"));
 }
 
 // ---- スコア比較
@@ -342,7 +342,7 @@ function viewCompare() {
       <div class="wide">共通 ${both.length} 譜面：<b class="win">${win} 勝</b> / <b class="lose">${lose} 敗</b> / ${both.length - win - lose} 分</div>
     </div>
     <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th><th>差</th></tr></thead><tbody>
-    ${rows.slice(0, 500).map((r) => `<tr>
+    ${rows.slice(0, 500).map((r) => `<tr data-key="${esc(r.key)}">
       <td>${jacket(r.song, "th")}</td><td>${diffBadge(r.diff)} ${esc(r.song.title)}</td><td>${constTxt(r)}</td>
       <td>${num(r.a)}</td><td>${num(r.b)}</td>
       <td class="${r.a != null && r.b != null ? (r.delta > 0 ? "win" : r.delta < 0 ? "lose" : "") : "muted"}">
@@ -352,6 +352,7 @@ function viewCompare() {
   $("#cd").addEventListener("change", (e) => { st.diff = e.target.value; viewCompare(); });
   $("#cf").addEventListener("change", (e) => { st.filter = e.target.value; viewCompare(); });
   $("#cs").addEventListener("change", (e) => { st.sort = e.target.value; viewCompare(); });
+  bindDetail($("#main"));
 }
 
 // ---- 取込
@@ -531,11 +532,79 @@ function viewSettings() {
   $("#lo").addEventListener("click", () => signOut(auth));
 }
 
-// ---------------------------------------------------------------- 編集
-function bindEdit(root) {
-  if (!isMine()) return;
-  root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openEdit(el.dataset.key)));
+// ---------------------------------------------------------------- 楽曲の詳細
+// 曲を押したときは、まず詳細（曲情報・表示中の人の記録・全員のスコア・ほかの難易度）を出す。編集は「編集する」から
+function bindDetail(root) {
+  root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.key)));
 }
+
+function openDetail(key) {
+  const [id, diff] = key.split("|");
+  const song = S.songs.byId.get(id);
+  const ch = song?.c[diff];
+  if (!ch) return;
+  const dlg = $("#dlg");
+  const v = viewing();
+  const f = framesOf(v);
+  const bi = f.best.findIndex((r) => r.key === key), ni = f.neu.findIndex((r) => r.key === key);
+  const myScore = v.scores?.[key];
+  const frameTxt = bi >= 0 ? `ベスト枠 #${bi + 1}` : ni >= 0 ? `新曲枠 #${ni + 1}` : "";
+  const rateOf = (sc) => (sc != null ? rateHtml(rate100(ch.constVal, sc)) : "");
+  // 全員のスコア。表示中の人を先頭に、あとはスコアの高い順
+  const people = [...S.users].map(([uid, u]) => ({ uid, name: u.name, score: u.scores?.[key], labels: u.labels?.[key] }))
+    .sort((a, b) => (b.uid === S.viewUid) - (a.uid === S.viewUid) || (b.score ?? -1) - (a.score ?? -1));
+  const delta = (sc) => {
+    if (sc == null || myScore == null) return "";
+    const d = sc - myScore;
+    return d ? `<span class="${d > 0 ? "win" : "lose"}">${d > 0 ? "+" : ""}${num(d)}</span>` : "±0";
+  };
+  const info = [song.artist, song.genre, song.bpm ? `BPM ${song.bpm}` : "", song.release ? `${song.release.replaceAll("-", "/")} 配信` : ""]
+    .filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(" / ");
+  dlg.innerHTML = `<div class="dt">
+    <div class="dt-head">
+      ${jacket(song, "dt-jk")}
+      <div class="dt-meta">
+        <p class="dt-title" tabindex="-1" autofocus>${esc(song.title)}</p>
+        <p class="muted small">${info}</p>
+        <p class="dt-chart">${diffBadge(diff)} <span>Lv.${levelLabel(ch.constVal)}</span><span class="muted">定数 ${constTxt({ constVal: ch.constVal, unknown: ch.unknown })}</span>
+          ${song.isNew ? `<span class="tag new">新曲</span>` : ""}</p>
+      </div>
+      <button type="button" class="icon-btn dt-x" id="dx" aria-label="閉じる">×</button>
+    </div>
+    <div class="dt-me">
+      <span class="muted small">${esc(v.name)}</span>
+      ${myScore != null ? `<div class="dt-score"><b>${num(myScore)}</b> ${rankBadge(myScore)} ${labelChips(v.labels?.[key])}</div>
+        <p class="small">単曲レート ${rateOf(myScore)}${frameTxt ? `　<span class="muted">${frameTxt}</span>` : ""}</p>`
+      : `<p class="muted">未登録</p>`}
+    </div>
+    ${people.length > 1 ? `<h3>みんなのスコア</h3>
+    <table class="dtbl"><tbody>${people.map((p) => `<tr class="${p.uid === S.viewUid ? "is-me" : ""}">
+      <td>${esc(p.name)}</td>
+      <td class="n">${p.score != null ? `${num(p.score)} ${rankBadge(p.score)}` : `<span class="muted">未登録</span>`}
+        ${hasLabels(p.labels) ? `<div class="lbs-row">${labelChips(p.labels)}</div>` : ""}</td>
+      <td class="n">${rateOf(p.score)}</td>
+      <td class="n small">${p.uid === S.viewUid ? "" : delta(p.score)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${Object.keys(song.c).length > 1 ? `<h3>難易度ごとの記録</h3>
+    <table class="dtbl"><tbody>${Object.entries(song.c).map(([d, c]) => {
+      const sc = v.scores?.[`${id}|${d}`];
+      return `<tr data-k="${esc(`${id}|${d}`)}" class="${d === diff ? "is-cur" : "is-link"}">
+        <td>${diffBadge(d)}</td><td class="n">${c.constVal.toFixed(1)}${c.unknown ? "<small>?</small>" : ""}</td>
+        <td class="n">${sc != null ? `${num(sc)} ${rankBadge(sc)}` : `<span class="muted">未登録</span>`}</td></tr>`;
+    }).join("")}</tbody></table>` : ""}
+    <div class="row-wrap dt-actions">
+      ${isMine() ? `<button type="button" class="btn primary" id="dedit">編集する</button>` : ""}
+      <button type="button" class="btn" id="dclose">閉じる</button>
+    </div></div>`;
+  dlg.onclose = null;
+  const close = () => dlg.close();
+  $("#dx", dlg).onclick = close;
+  $("#dclose", dlg).onclick = close;
+  $("#dedit", dlg)?.addEventListener("click", () => { dlg.close(); openEdit(key); });
+  dlg.querySelectorAll("tr.is-link[data-k]").forEach((tr) => tr.addEventListener("click", () => { dlg.close(); openDetail(tr.dataset.k); }));
+  if (!dlg.open) dlg.showModal();
+}
+
+// ---------------------------------------------------------------- 編集
 
 function openEdit(key) {
   const dlg = $("#dlg");
@@ -550,7 +619,7 @@ function openEdit(key) {
     list.map((v) => `<option value="${v}" ${v === val ? "selected" : ""}>${name(v)}</option>`).join("");
   const draw = () => {
     dlg.innerHTML = `<form method="dialog" class="form">
-      ${sel ? `<div class="row-wrap">${jacket(sel.song, "th")}<b>${esc(sel.song.title)}</b></div>
+      ${sel ? `<div class="row-wrap">${jacket(sel.song, "th")}<b tabindex="-1" autofocus>${esc(sel.song.title)}</b></div>
         <label>難易度 <select id="ed">${Object.keys(sel.song.c).map((d) => `<option ${d === sel.diff ? "selected" : ""}>${d}</option>`).join("")}</select></label>`
       : `<input id="eq" type="search" placeholder="曲名・読み・アーティストで検索"><ul id="er" class="pick"></ul>`}
       <label>スコア <input id="es" type="number" inputmode="numeric" min="0" max="1010000" value="${cur ?? ""}"></label>
