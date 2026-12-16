@@ -331,6 +331,14 @@ dialog{max-height:90vh;overflow:auto}
 .dtbl tr.is-link{cursor:pointer}.dtbl tr.is-link:hover td{background:var(--sunk)}
 .dt-actions{margin-top:16px;justify-content:flex-end}
 .nw{white-space:nowrap}
+
+/* 枠の画像化 */
+.frame-tools{display:flex;justify-content:flex-end;margin:-2px 0 0}
+.fi-title{flex:1;margin:0;font-size:15px;line-height:32px}
+.fi-view{margin-top:12px;max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--sunk);
+  min-height:120px;display:grid;place-items:center}
+.fi-view img{display:block;width:100%;height:auto}
+.fi-view p{margin:0;padding:24px}
 dialog [tabindex="-1"]:focus{outline:none}
 
 /* 表の見出し（押すと並び替え） */

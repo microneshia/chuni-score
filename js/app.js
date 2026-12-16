@@ -12,8 +12,9 @@ import { loadSongs } from "./songs.js";
 import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
 import { CLEAR_ORDER, COMBO_ORDER, CHAIN_ORDER, COMBO_NAME, CHAIN_NAME, mergeLabels, cleanLabels, sameLabels, hasLabels, labelChips } from "./labels.js";
 import {
-  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, c100,
+  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, c100, rateTier, RANK_CLASS,
 } from "./rating.js";
+import { renderFrameImage } from "./frameimage.js";
 
 // ---------------------------------------------------------------- 状態
 const app = initializeApp(FIREBASE_CONFIG);
@@ -65,6 +66,22 @@ $("#tabs").addEventListener("click", (e) => {
   if (b) { S.tab = b.dataset.tab; render(); }
 });
 $("#viewSel").addEventListener("change", (e) => { S.viewUid = e.target.value; render(); });
+
+// パネルの外（暗い部分）を押しても閉じる。× と同じく、編集中の内容は保存しない。
+// パネルの中で押して外で離したとき（文字を選んでいたときなど）は閉じない
+{
+  const dlg = $("#dlg");
+  const outside = (e) => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let downOutside = false;
+  dlg.addEventListener("pointerdown", (e) => { downOutside = outside(e); });
+  dlg.addEventListener("click", (e) => {
+    if (downOutside && outside(e)) dlg.close();
+    downOutside = false;
+  });
+}
 
 onAuthStateChanged(auth, async (user) => {
   S.user = user;
@@ -186,16 +203,11 @@ function jacket(song, cls = "jk") {
   return `<img class="${cls}" loading="lazy" src="${esc(u)}" alt="" onerror="this.onerror=null;this.classList.add('noimg');this.removeAttribute('src')">`;
 }
 // レートの数字。CHUNITHM のレート色で塗り、後ろに濃いフチの層を重ねる（v100 は 0.01 単位）
-const RATE_TIERS = [[1700, "kw"], [1600, "rb"], [1525, "pl"], [1450, "go"], [1325, "si"], [1200, "br"],
-  [1000, "pu"], [700, "re"], [400, "or"], [-Infinity, "gr"]];
 const rateHtml = (v100) => {
   const t = fmt(v100);
-  const c = RATE_TIERS.find(([b]) => v100 >= b)[1];
-  return `<span class="rv" data-v="${t}"><span class="rf rc-${c}">${t}</span></span>`;
+  return `<span class="rv" data-v="${t}"><span class="rf rc-${rateTier(v100)}">${t}</span></span>`;
 };
 // ランクの札。CHUNITHM-NET のアイコンの配色に寄せ、S・SS・SSS は文字色で見分けられるようにする
-const RANK_CLASS = { "SSS+": "sp", SSS: "sss", "SS+": "ss", SS: "ss", "S+": "s", S: "s",
-  AAA: "a", AA: "a", A: "a", BBB: "b", BB: "b", B: "b", C: "c", D: "d" };
 const rankBadge = (score) => { const r = rank(score); return `<span class="rk rk-${RANK_CLASS[r]}">${r}</span>`; };
 // 取り込むデータの検証。リンクやファイルから来るので、形がおかしいものは捨てる
 const MAX_RECORDS = 10000;
@@ -237,12 +249,60 @@ function viewFrame() {
       <div class="wide muted">${target.toFixed(2)} に必要：ベスト枠平均 <b>${rateHtml(need.best)}</b>
         ／ 新曲枠平均 <b>${rateHtml(need.neu)}</b></div>
     </div>
+    ${f.best.length + f.neu.length ? `<div class="frame-tools"><button type="button" class="btn" id="frameImg">画像で保存</button></div>` : ""}
     <h2>ベスト枠 <small>(${f.best.length}/30)</small></h2>
     <div class="grid">${f.best.map(card).join("") || `<p class="muted">データがありません</p>`}</div>
     <h2>新曲枠 <small>(${f.neu.length}/20)</small></h2>
     <div class="grid">${f.neu.map(card).join("") || `<p class="muted">データがありません</p>`}</div>`;
   bindDetail($("#main"));
   $("#goHeld")?.addEventListener("click", () => { S.tab = "import"; render(); });
+  $("#frameImg")?.addEventListener("click", openFrameImage);
+}
+
+// ---- 枠の画像化。作った画像を確かめてから、共有（スマホ）かダウンロードで保存する
+async function openFrameImage() {
+  const u = viewing();
+  const dlg = $("#dlg");
+  dlg.innerHTML = `<div class="fi">
+    <div class="dt-head"><h3 class="fi-title" tabindex="-1" autofocus>枠の画像</h3>
+      <button type="button" class="icon-btn dt-x" id="fx" aria-label="閉じる">×</button></div>
+    <div class="fi-view" id="fiView"><p class="muted">画像を作成中…</p></div>
+    <p class="small muted" id="fiNote"></p>
+    <div class="row-wrap dt-actions" id="fiAct"><button type="button" class="btn" id="fiClose">閉じる</button></div></div>`;
+  let url = null;
+  dlg.onclose = () => { if (url) URL.revokeObjectURL(url); url = null; };
+  $("#fx", dlg).onclick = $("#fiClose", dlg).onclick = () => dlg.close();
+  if (!dlg.open) dlg.showModal();
+
+  let res;
+  try { res = await renderFrameImage({ name: u.name, frames: framesOf(u) }); }
+  catch (e) {
+    console.error(e);
+    if ($("#fiView", dlg)) $("#fiView", dlg).innerHTML = `<p class="warn">画像を作れませんでした: ${esc(e.message)}</p>`;
+    return;
+  }
+  const view = $("#fiView", dlg);
+  if (!dlg.open || !view) return;   // 作っている間に閉じられた、または別の画面に替わった
+
+  url = URL.createObjectURL(res.blob);
+  const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+  const fname = `chuni-score-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}.jpg`;
+  const file = new File([res.blob], fname, { type: "image/jpeg" });
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const canShare = touch && !!navigator.canShare?.({ files: [file] });
+
+  view.innerHTML = `<img src="${url}" alt="${esc(u.name)} の枠の画像">`;
+  $("#fiNote", dlg).textContent = [
+    touch ? "画像を長押しして保存することもできます。" : "",
+    res.missing ? `ジャケット画像を読み込めなかった曲が ${res.missing} 曲あります。少し待ってから作り直すと入ることがあります。` : "",
+  ].filter(Boolean).join(" ");
+  $("#fiAct", dlg).insertAdjacentHTML("afterbegin",
+    (canShare ? `<button type="button" class="btn primary" id="fiShare">共有・保存</button>` : "") +
+    `<a class="btn${canShare ? "" : " primary"}" href="${url}" download="${fname}">ダウンロード</a>`);
+  $("#fiShare", dlg)?.addEventListener("click", async () => {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name !== "AbortError") toast("共有できませんでした: " + e.message, 5000); }
+  });
 }
 
 // ---- 表の見出し（押すと並び替え。同じ見出しをもう一度押すと昇順・降順が入れ替わる）

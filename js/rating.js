@@ -32,6 +32,15 @@ export function rank(s) {
   return "D";
 }
 
+// レートの色の段階（v100 は 0.01 単位）。色そのものは style.css の .rc-* と frameimage.js にある
+export const RATE_TIERS = [[1700, "kw"], [1600, "rb"], [1525, "pl"], [1450, "go"], [1325, "si"], [1200, "br"],
+  [1000, "pu"], [700, "re"], [400, "or"], [-Infinity, "gr"]];
+export const rateTier = (v100) => RATE_TIERS.find(([b]) => v100 >= b)[1];
+
+// ランクの札の色分け。S・SS・SSS は文字色で見分ける（色は style.css の .rk-* と frameimage.js）
+export const RANK_CLASS = { "SSS+": "sp", SSS: "sss", "SS+": "ss", SS: "ss", "S+": "s", S: "s",
+  AAA: "a", AA: "a", A: "a", BBB: "b", BB: "b", B: "b", C: "c", D: "d" };
+
 export function levelLabel(c) {
   if (c == null) return "";
   const i = Math.floor(c);
