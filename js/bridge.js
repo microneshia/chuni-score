@@ -2,7 +2,7 @@
 // ログイン中のユーザーが登録済みの譜面を「公式の曲番号|難易度」の一覧にして、開いた CHUNITHM-NET の画面へ渡す。
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { FIREBASE_CONFIG } from "./config.js";
 import { loadSongs } from "./songs.js";
 
@@ -37,7 +37,7 @@ onAuthStateChanged(auth, async (user) => {
   loginBtn.hidden = true;
   say("登録状況を確認しています…");
   try {
-    const [songs, snap] = await Promise.all([loadSongs(), getDoc(doc(db, "users", user.uid))]);
+    const [songs, snap] = await Promise.all([loadSongs(), getDocFromServer(doc(db, "users", user.uid))]);
     const scores = snap.exists() ? snap.data().scores ?? {} : {};
     const keys = [];
     for (const key of Object.keys(scores)) {

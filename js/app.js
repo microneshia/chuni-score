@@ -3,7 +3,7 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, collection,
+  getFirestore, doc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection,
   serverTimestamp, deleteField, FieldPath,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -74,9 +74,18 @@ onAuthStateChanged(auth, async (user) => {
   try {
     [S.songs] = await Promise.all([S.songs ?? loadSongs(), loadAllUsers()]);
     if (!S.users.has(user.uid)) {
-      const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
-      await setDoc(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() });
-      S.users.set(user.uid, { ...init, labels: {}, held: {} });
+      // 一覧に自分が無いときは、もう一度自分のドキュメントだけを直接確認する。
+      // 本当に無いときだけ初期データを作り、その場合も merge で書いて既存のデータを決して上書きしない
+      const mine = await getDocFromServer(doc(db, "users", user.uid));
+      if (mine.exists()) {
+        const v = mine.data();
+        S.users.set(user.uid, { name: v.name ?? "?", scores: v.scores ?? {}, labels: v.labels ?? {}, held: v.pending ?? {}, settings: v.settings ?? {} });
+      } else {
+        const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
+        await setDoc(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() }, { merge: true });
+        S.users.set(user.uid, { ...init, labels: {}, held: {} });
+        toast(`${user.email} は初めてのログインなので、新しくデータを作りました。いつもと違うアカウントの場合は、設定からログアウトしてください`, 9000);
+      }
     }
     S.viewUid = user.uid;
     const auto = await autoApplyHeld();
@@ -95,13 +104,17 @@ onAuthStateChanged(auth, async (user) => {
       ? `<div class="card"><p>${esc(user.email)} は許可されていません。</p>
          <p class="muted">Firestore ルールの許可リストへの追加が必要です。</p>
          <button class="btn" id="lo">ログアウト</button></div>`
-      : `<div class="card"><p>読み込みに失敗しました: ${esc(e.message)}</p></div>`;
+      : e.code === "unavailable"
+        ? `<div class="card"><p>サーバーに接続できませんでした。データは変更していません。</p>
+           <p class="muted small">通信状態を確認して、ページを開き直してください。広告ブロックやブラウザの保護機能が、Google のサーバーとの通信を止めていることがあります。</p></div>`
+        : `<div class="card"><p>読み込みに失敗しました: ${esc(e.message)}</p></div>`;
     $("#lo")?.addEventListener("click", () => signOut(auth));
   }
 });
 
 async function loadAllUsers() {
-  const snap = await getDocs(collection(db, "users"));
+  // 必ずサーバーから読む。通信できないときに、空のキャッシュを「データ0件」と取り違えないため（取り違えるとエラーにする）
+  const snap = await getDocsFromServer(collection(db, "users"));
   S.users.clear();
   snap.forEach((d) => {
     const v = d.data();
