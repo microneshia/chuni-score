@@ -184,6 +184,8 @@ textarea{width:100%;font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size
 .tbl tbody tr:first-child td{border-top:0}
 .tbl tr[data-key]{cursor:pointer}
 .tbl tbody tr:hover td{background:var(--sunk)}
+/* 曲名は長い英単語でも途中で折り返し、表が画面からはみ出さないようにする */
+.tbl td:nth-child(2){overflow-wrap:anywhere}
 .th{width:40px;height:40px;object-fit:cover;border-radius:4px;display:block;background:var(--sunk)}
 .tag{font-size:10px;color:var(--acc);border:1px solid currentColor;border-radius:3px;padding:0 4px;margin-left:4px;
   vertical-align:1px;font-weight:600;letter-spacing:.04em}
@@ -254,7 +256,26 @@ code{background:var(--sunk);border:1px solid var(--line);padding:0 4px;border-ra
   main{padding:8px 12px 32px}
   .card{padding:14px}
   .tbl{font-size:12px}
-  .tbl th,.tbl td{padding:6px 5px}
+  .tbl th,.tbl td{padding:6px 4px}
+  .tbl th:first-child,.tbl td:first-child{padding-left:6px}
+  .tbl td:nth-child(2){line-height:1.45}
+  .th{width:34px;height:34px}
+  /* 見出しの名前が長いときは省略する（全文はボタンの title と比較のサマリーに出る） */
+  .th-sort .lbl{max-width:4.8em;overflow:hidden;text-overflow:ellipsis}
+}
+/* 幅の狭いスマホ */
+@media(max-width:350px){
+  .top{gap:8px;padding:8px 10px}
+  .brand{font-size:16px}
+  .rate b{font-size:17px}
+  #viewSel{max-width:5.5em}
+  nav button{min-width:46px}
+}
+@media(max-width:380px){
+  main{padding:8px 10px 32px}
+  /* 比較の表は列が多いので、ジャケットを省いて曲名の幅を確保する */
+  .tbl.cmp th:first-child,.tbl.cmp td:first-child{display:none}
+  .tbl.cmp th:nth-child(2),.tbl.cmp td:nth-child(2){padding-left:6px}
 }
 
 /* ================================================================ プレイ結果のラベル */
@@ -304,6 +325,7 @@ dialog{max-height:90vh;overflow:auto}
 .dtbl{width:100%;border-collapse:collapse;font-size:13px}
 .dtbl td{padding:7px 4px;border-top:1px solid var(--line);vertical-align:middle}
 .dtbl td.n{font-family:var(--f-num);white-space:nowrap}
+.dtbl td:first-child{overflow-wrap:anywhere}
 .dtbl tr.is-me td:first-child{font-weight:700}
 .dtbl tr.is-cur td{background:var(--sunk)}
 .dtbl tr.is-link{cursor:pointer}.dtbl tr.is-link:hover td{background:var(--sunk)}
