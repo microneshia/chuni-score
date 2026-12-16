@@ -32,7 +32,7 @@
 
   // プレイ結果のアイコン → ラベル。CHUNITHM-NET の images/icon_*.png の実在を確認済み
   // ランク（icon_rank_N）はスコアから分かり、icon_task は課題曲の印なので読まない
-  const CLEAR_ICON = { failed: "FAILED", clear: "CLEAR", hard: "HARD", brave: "BRAVE", absolute: "ABSOLUTE",
+  const CLEAR_ICON = { failed: "FAILED", clear: "CLEAR", course_clear: "CLEAR", hard: "HARD", brave: "BRAVE", absolute: "ABSOLUTE",
     absolutep: "ABSOLUTE+", catastrophy: "CATASTROPHY" };
   const COMBO_ICON = { fullcombo: "FC", alljustice: "AJ", alljusticecritical: "AJC" };
   const CHAIN_ICON = { fullchain2: "GOLD", fullchain: "PLATINUM", fullchain_r: "RAINBOW" };
