@@ -3,7 +3,7 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection,
+  getFirestore, doc, getDocsFromServer, setDoc, updateDoc, runTransaction, collection,
   serverTimestamp, deleteField, FieldPath,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -74,15 +74,19 @@ onAuthStateChanged(auth, async (user) => {
   try {
     [S.songs] = await Promise.all([S.songs ?? loadSongs(), loadAllUsers()]);
     if (!S.users.has(user.uid)) {
-      // 一覧に自分が無いときは、もう一度自分のドキュメントだけを直接確認する。
-      // 本当に無いときだけ初期データを作り、その場合も merge で書いて既存のデータを決して上書きしない
-      const mine = await getDocFromServer(doc(db, "users", user.uid));
-      if (mine.exists()) {
-        const v = mine.data();
+      // 一覧に自分が無いときは、自分のドキュメントだけをもう一度サーバーで確認する。
+      // 初期データは、書き込む瞬間にもドキュメントが無いと確かめられたときだけ作る
+      const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
+      const found = await runTransaction(db, async (tx) => {
+        const mine = await tx.get(doc(db, "users", user.uid));
+        if (mine.exists()) return mine.data();
+        tx.set(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() });
+        return null;
+      });
+      if (found) {
+        const v = found;
         S.users.set(user.uid, { name: v.name ?? "?", scores: v.scores ?? {}, labels: v.labels ?? {}, held: v.pending ?? {}, settings: v.settings ?? {} });
       } else {
-        const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
-        await setDoc(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() }, { merge: true });
         S.users.set(user.uid, { ...init, labels: {}, held: {} });
         toast(`${user.email} は初めてのログインなので、新しくデータを作りました。いつもと違うアカウントの場合は、設定からログアウトしてください`, 9000);
       }
@@ -654,11 +658,10 @@ function bindPreview() {
         if (ref) hupd[hk].ref = ref;
       }
     }
-    const n = new Set([...Object.keys(upd), ...Object.keys(lupd)]).size + Object.keys(hupd).length;
     try {
       try {
-        await saveScores(upd, lupd, hupd);
-        toast(`${n} 件を保存しました`);
+        const n = await saveScores(upd, lupd, hupd);
+        toast(n ? `${n} 件を保存しました` : "保存済みのデータのほうが良いため、変化はありませんでした");
       } catch (e) {
         // Firestore ルールに labels や pending を足し忘れていると、まとめた書き込みごと拒否される。
         // その場合はスコアだけでも保存して、ルールの更新を案内する
@@ -846,52 +849,114 @@ function openEdit(key) {
 }
 
 // ---------------------------------------------------------------- Firestore 書き込み
+// 書き込みはすべて、サーバーの今のデータを読み直してから、変える項目だけを1件ずつ指定して行う。
+// ・マップを丸ごと送らないので、ほかの曲のスコアやラベルを巻き込んで消すことがない
+// ・比べる相手はサーバーの今の値なので、開きっぱなしの古いタブから保存しても、新しいデータを下げない
+const myRef = () => doc(db, "users", S.user.uid);
+
+function readMine(snap) {
+  if (!snap.exists()) throw Object.assign(new Error("データが見つかりません。ページを開き直してください"), { code: "not-found" });
+  const v = snap.data();
+  return { scores: { ...(v.scores ?? {}) }, labels: { ...(v.labels ?? {}) }, pending: { ...(v.pending ?? {}) } };
+}
+
+// サーバーの最新の状態で、手元のデータを置き換える
+function syncMine(v) {
+  const u = me();
+  u.scores = v.scores; u.labels = v.labels; u.held = v.pending;
+}
+
+function staleError() {
+  return Object.assign(new Error("別の端末でこの譜面が更新されています。ページを開き直してから、もう一度操作してください"), { code: "stale" });
+}
+
+// 取込の保存。スコアは高いときだけ、ラベルは良いほうを残す。保存した件数を返す
 async function saveScores(upd, lupd = {}, hupd = {}) {
-  if (!Object.keys(upd).length && !Object.keys(lupd).length && !Object.keys(hupd).length) return;
-  const data = { scores: upd, updatedAt: serverTimestamp() };
-  if (Object.keys(lupd).length) data.labels = lupd;
-  if (Object.keys(hupd).length) data.pending = hupd;
-  await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
-  Object.assign(me().scores, upd);
-  for (const [k, l] of Object.entries(lupd)) me().labels[k] = mergeLabels(me().labels[k], l);
-  Object.assign(me().held, hupd);
+  if (!Object.keys(upd).length && !Object.keys(lupd).length && !Object.keys(hupd).length) return 0;
+  const res = await runTransaction(db, async (tx) => {
+    const v = readMine(await tx.get(myRef()));
+    const args = [], changed = new Set();
+    for (const [k, score] of Object.entries(upd)) {
+      if (v.scores[k] != null && score <= v.scores[k]) continue;
+      v.scores[k] = score; args.push(new FieldPath("scores", k), score); changed.add(k);
+    }
+    for (const [k, l] of Object.entries(lupd)) {
+      const old = cleanLabels(v.labels[k]), nl = mergeLabels(old, l);
+      if (sameLabels(old, nl)) continue;
+      v.labels[k] = nl; args.push(new FieldPath("labels", k), nl); changed.add(k);
+    }
+    let held = 0;
+    for (const [hk, h] of Object.entries(hupd)) {
+      const old = v.pending[hk];
+      const nh = { title: h.title, diff: h.diff, score: Math.max(h.score, old?.score ?? 0),
+        labels: mergeLabels(old?.labels, h.labels), at: h.at ?? Date.now() };
+      const ref = h.ref || old?.ref;
+      if (ref) nh.ref = ref;
+      v.pending[hk] = nh; args.push(new FieldPath("pending", hk), nh); held++;
+    }
+    if (args.length) tx.update(myRef(), ...args, "updatedAt", serverTimestamp());
+    return { v, n: changed.size + held };
+  });
+  syncMine(res.v);
+  return res.n;
 }
 
 // 保留中のスコアを正式なスコアにする。スコアは高いときだけ、ラベルは良いほうを残し、保留からは消す
 async function applyHeld(hk, key) {
-  const h = me().held[hk];
-  const args = [];
-  const cur = me().scores[key];
-  if (cur == null || h.score > cur) args.push(new FieldPath("scores", key), h.score);
-  const oldL = cleanLabels(me().labels[key]), nl = mergeLabels(oldL, h.labels);
-  if (!sameLabels(oldL, nl)) args.push(new FieldPath("labels", key), nl);
-  args.push(new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
-  await updateDoc(doc(db, "users", S.user.uid), ...args);
-  if (cur == null || h.score > cur) me().scores[key] = h.score;
-  if (!sameLabels(oldL, nl)) me().labels[key] = nl;
-  delete me().held[hk];
+  const v = await runTransaction(db, async (tx) => {
+    const v = readMine(await tx.get(myRef()));
+    const h = v.pending[hk];
+    if (!h) return v;                       // ほかの端末ですでに反映済み
+    const args = [];
+    if (v.scores[key] == null || h.score > v.scores[key]) { v.scores[key] = h.score; args.push(new FieldPath("scores", key), h.score); }
+    const old = cleanLabels(v.labels[key]), nl = mergeLabels(old, h.labels);
+    if (!sameLabels(old, nl)) { v.labels[key] = nl; args.push(new FieldPath("labels", key), nl); }
+    delete v.pending[hk];
+    tx.update(myRef(), ...args, new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
+    return v;
+  });
+  syncMine(v);
 }
 
 async function deleteHeld(hk) {
-  await updateDoc(doc(db, "users", S.user.uid), new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
+  await updateDoc(myRef(), new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
   delete me().held[hk];
+}
+
+// 手動の編集と削除は、画面に出ていた値のままのときだけ行う。
+// 別の端末で同じ譜面が更新されていたら、上書きせずに止める
+function sameChart(v, key, score, labels) {
+  return (v.scores[key] ?? null) === (score ?? null) && sameLabels(cleanLabels(v.labels[key]), cleanLabels(labels));
 }
 
 // 1譜面のスコアとラベルをそのまま書き換える（手動編集用。ラベルを外すこともできる）
 async function putChart(key, score, labels) {
   const l = cleanLabels(labels);
-  await updateDoc(doc(db, "users", S.user.uid), new FieldPath("scores", key), score,
-    new FieldPath("labels", key), hasLabels(l) ? l : deleteField(), "updatedAt", serverTimestamp());
-  me().scores[key] = score;
-  if (hasLabels(l)) me().labels[key] = l; else delete me().labels[key];
+  const shown = { score: me().scores[key], labels: me().labels[key] };
+  const v = await runTransaction(db, async (tx) => {
+    const v = readMine(await tx.get(myRef()));
+    if (!sameChart(v, key, shown.score, shown.labels)) throw staleError();
+    v.scores[key] = score;
+    if (hasLabels(l)) v.labels[key] = l; else delete v.labels[key];
+    tx.update(myRef(), new FieldPath("scores", key), score,
+      new FieldPath("labels", key), hasLabels(l) ? l : deleteField(), "updatedAt", serverTimestamp());
+    return v;
+  });
+  syncMine(v);
 }
 
 async function deleteScore(key) {
-  const args = [new FieldPath("scores", key), deleteField()];
-  if (me().labels[key]) args.push(new FieldPath("labels", key), deleteField());
-  await updateDoc(doc(db, "users", S.user.uid), ...args, "updatedAt", serverTimestamp());
-  delete me().scores[key];
-  delete me().labels[key];
+  const shown = { score: me().scores[key], labels: me().labels[key] };
+  const v = await runTransaction(db, async (tx) => {
+    const v = readMine(await tx.get(myRef()));
+    if (!sameChart(v, key, shown.score, shown.labels)) throw staleError();
+    const args = [new FieldPath("scores", key), deleteField()];
+    if (v.labels[key]) args.push(new FieldPath("labels", key), deleteField());
+    delete v.scores[key]; delete v.labels[key];
+    tx.update(myRef(), ...args, "updatedAt", serverTimestamp());
+    return v;
+  });
+  syncMine(v);
 }
 
 // ---------------------------------------------------------------- ブックマークレットからの受け取り
