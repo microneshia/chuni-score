@@ -180,7 +180,14 @@ const rateHtml = (v100) => {
 const RANK_CLASS = { "SSS+": "sp", SSS: "sss", "SS+": "ss", SS: "ss", "S+": "s", S: "s",
   AAA: "a", AA: "a", A: "a", BBB: "b", BB: "b", B: "b", C: "c", D: "d" };
 const rankBadge = (score) => { const r = rank(score); return `<span class="rk rk-${RANK_CLASS[r]}">${r}</span>`; };
-const diffBadge = (d) => `<span class="dB d-${d}">${d}</span>`;
+// 取り込むデータの検証。リンクやファイルから来るので、形がおかしいものは捨てる
+const MAX_RECORDS = 10000;
+const validScore = (v) => Number.isInteger(v) && v >= 0 && v <= 1010000;
+const validTitle = (t) => typeof t === "string" && t.trim().length > 0 && t.length <= 200;
+const validKey = (k) => typeof k === "string" && /^[0-9a-f]{16}\|(BAS|ADV|EXP|MAS|ULT)$/.test(k);
+const validRef = (r) => r && typeof r === "object" &&
+  ((typeof r.j === "string" && /^[0-9a-f]{16}$/i.test(r.j)) || (r.i != null && /^\d{1,6}$/.test(String(r.i))));
+const diffBadge = (d) => `<span class="dB d-${esc(d)}">${esc(d)}</span>`;
 const constTxt = (r) => `${r.constVal.toFixed(1)}${r.unknown ? "<small>?</small>" : ""}`;
 
 function card(r, i) {
@@ -542,14 +549,14 @@ function buildPreview(payload) {
   const cur = me().scores;
   const items = [];
   const best = new Map();
-  for (const [title, diff, score, labels, ref] of payload.r ?? []) {
-    if (!DIFFS.includes(diff) || !Number.isFinite(score)) continue;
+  for (const [title, diff, score, labels, ref] of (Array.isArray(payload.r) ? payload.r : []).slice(0, MAX_RECORDS)) {
+    if (!DIFFS.includes(diff) || !validScore(score) || !validTitle(title)) continue;
     const k = title + "|" + diff;
     const cur = best.get(k);
-    if (!cur) { best.set(k, [title, diff, score, cleanLabels(labels || {}), ref || null]); continue; }
+    if (!cur) { best.set(k, [title.trim(), diff, score, cleanLabels(labels || {}), validRef(ref) ? ref : null]); continue; }
     if (score > cur[2]) cur[2] = score;
     cur[3] = mergeLabels(cur[3], cleanLabels(labels || {}));
-    if (!cur[4] && ref) cur[4] = ref;
+    if (!cur[4] && validRef(ref)) cur[4] = ref;
   }
   for (const [title, diff, score, labels, ref] of best.values()) {
     // 手がかり（ジャケットID・公式の曲番号）で特定できればそれを使い、できなければ曲名で探す
@@ -566,9 +573,10 @@ function buildPreview(payload) {
 function buildPreviewFromKeyed(obj, labelsObj = {}) {
   const cur = me().scores;
   const items = [];
-  for (const [key, v] of Object.entries(obj)) {
-    const [id, diff] = key.split("|");
+  for (const [key, v] of Object.entries(obj && typeof obj === "object" ? obj : {}).slice(0, MAX_RECORDS)) {
     const score = typeof v === "number" ? v : v?.score;
+    if (!validKey(key) || !validScore(score)) continue;   // 形のおかしい行は読まない
+    const [id, diff] = key.split("|");
     const song = S.songs.byId.get(id);
     const it = { title: song?.title ?? v?.title ?? id, diff, score, labels: cleanLabels(labelsObj[key]), cands: song ? [song] : [], pick: song ? id : "" };
     if (!song) it.forceKey = key; // マスタに無くても保存はできるようにする
@@ -635,8 +643,16 @@ function bindPreview() {
     }
     const n = new Set([...Object.keys(upd), ...Object.keys(lupd)]).size + Object.keys(hupd).length;
     try {
-      await saveScores(upd, lupd, hupd);
-      toast(`${n} 件を保存しました`);
+      try {
+        await saveScores(upd, lupd, hupd);
+        toast(`${n} 件を保存しました`);
+      } catch (e) {
+        // Firestore ルールに labels や pending を足し忘れていると、まとめた書き込みごと拒否される。
+        // その場合はスコアだけでも保存して、ルールの更新を案内する
+        if (e.code !== "permission-denied" || (!Object.keys(lupd).length && !Object.keys(hupd).length)) throw e;
+        await saveScores(upd);
+        toast("スコアは保存しましたが、ラベルと保留は保存できませんでした。Firestore ルールに labels と pending が入っているか確認してください", 9000);
+      }
       S.pending = null;
       S.tab = "frame";
       render();

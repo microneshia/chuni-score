@@ -14,12 +14,14 @@ export function rate100(constVal, s) {
   else if (s >= 1000000) r = c + 100 + (s - 1000000) / 100;
   else if (s >= 990000) r = c + 60 + (s - 990000) / 250;
   else if (s >= 975000) r = c + (s - 975000) / 250;
-  else if (s >= 950000) r = c - 150 + (s - 950000) / 175;
-  else if (s >= 925000) r = c - 300;
-  else if (s >= 900000) r = c - 500;
-  else if (s >= 800000) r = (c - 500) / 2;
+  // 900,000（A：定数-5.00）〜 975,000（S：定数）は 150 点ごとに +0.01（AAA で定数-1.67、AA で定数-3.34）
+  else if (s >= 900000) r = c - 500 + (s - 900000) / 150;
+  // 800,000（BBB：(定数-5)/2）〜 900,000（A：定数-5）は直線
+  else if (s >= 800000) r = (c - 500) / 2 + ((c - 500) / 2) * (s - 800000) / 100000;
+  // 500,000（C：0）〜 800,000（BBB）は直線
+  else if (s >= 500000) r = ((c - 500) / 2) * (s - 500000) / 300000;
   else r = 0;
-  return Math.floor(r + 1e-9);
+  return Math.max(0, Math.floor(r + 1e-9));
 }
 
 export function rank(s) {
