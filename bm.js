@@ -156,7 +156,8 @@
   }
 
   // filter: "all" すべて / "new" 未登録 / "reg" 登録済み。registered はサイトの登録済み一覧（"all" のときは null）
-  async function fetchRanking(diffKeys, minLevel, maxLevel, filter, registered, wait, status, setStop) {
+  // progress: 進捗表示を更新する関数。null を渡すと消す
+  async function fetchRanking(diffKeys, minLevel, maxLevel, filter, registered, wait, status, setStop, progress) {
     status("ランキングのページを確認中…");
     const top = await getDoc(BASE + "ranking/");
     const tokenEl = top.doc.querySelector('input[name="token"]');
@@ -164,9 +165,10 @@
 
     // 1) 難易度ごとの一覧から対象譜面を集める
     const targets = [];
-    for (const key of diffKeys) {
+    for (const [n, key] of diffKeys.entries()) {
       const diff = RANK_DIFFS.find(([k]) => k === key)[1];
       status(`${diff} の曲一覧を取得中…`);
+      progress({ phase: "list", step: n, steps: diffKeys.length, diff, found: targets.length });
       const body = new URLSearchParams({ genre: "99", token: tokenEl.value }).toString();
       const page = await getDoc(BASE + "ranking/send" + key, body);
       page.doc.querySelectorAll("form").forEach((f) => {
@@ -180,10 +182,12 @@
           const isReg = registered.has(`${params.get("idx")}|${diff}`);
           if ((filter === "new" && isReg) || (filter === "reg" && !isReg)) return;
         }
-        targets.push({ title: t.textContent.trim(), diff, url: new URL(f.getAttribute("action"), page.res.url).href, params });
+        targets.push({ title: t.textContent.trim(), diff, level: levelName(lv),
+          url: new URL(f.getAttribute("action"), page.res.url).href, params });
       });
       await sleep(Math.max(wait, 300));
     }
+    progress(null);
     if (!targets.length) { status("条件に合う譜面がありませんでした"); return null; }
 
     // 1譜面あたり、応答の待ち時間 約0.2秒 + 間隔
@@ -205,9 +209,14 @@
     };
     const out = [];
     let failed = "";
+    const t0 = Date.now();
     for (let i = 0; i < targets.length && !stop; i++) {
       const t = targets[i];
-      status(`${i + 1} / ${targets.length} 読み込み中… スコアあり ${out.length} 件`);
+      status("");
+      // 残り時間は、ここまでの1譜面あたりの平均から見積もる
+      const per = i ? (Date.now() - t0) / i : wait + 200;
+      progress({ phase: "detail", i, total: targets.length, found: out.length, cur: t,
+        eta: Math.round(per * (targets.length - i) / 1000), recent: out.slice(-3).reverse() });
       let score;
       try { score = await readScore(t); }
       catch (e) {
@@ -221,6 +230,7 @@
       if (score) out.push([t.title, t.diff, score]);
       await sleep(wait);
     }
+    progress(null);
     if (failed) {
       status(`${failed}。ここまでのスコアあり ${out.length} 件`);
       if (!out.length || !confirm(`${failed}。\nここまでに読めた ${out.length} 件を取り込みますか？`)) return null;
@@ -299,7 +309,21 @@
 #csm-panel .csm-box .csm-btn{margin:0}
 #csm-panel .csm-st{min-height:1.4em;font-size:12px;color:var(--fg-soft)}
 #csm-panel .csm-st:empty{display:none}
-#csm-panel .csm-diag{margin-top:8px}`;
+#csm-panel .csm-diag{margin-top:8px}
+#csm-panel .csm-pg{margin:4px 0 10px;padding:12px;border:1px solid var(--line);border-radius:8px}
+#csm-panel .csm-pg[hidden],#csm-panel .csm-box[hidden]{display:none}
+#csm-panel .csm-pg-bar{height:6px;border-radius:3px;background:var(--sunk);overflow:hidden;margin-bottom:8px}
+#csm-panel .csm-pg-bar i{display:block;height:100%;width:0;background:var(--fg);transition:width .2s}
+#csm-panel .csm-pg-nums{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:12px;color:var(--mut)}
+#csm-panel .csm-pg-count{font-family:"Barlow Semi Condensed","M PLUS 2",sans-serif;font-size:18px;color:var(--fg)}
+#csm-panel .csm-pg-eta{margin-left:auto}
+#csm-panel .csm-pg-cur{margin-top:6px;font-size:13px;color:var(--fg-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#csm-panel .csm-pg-recent{list-style:none;margin:6px 0 0;padding:0}
+#csm-panel .csm-pg-recent:empty{display:none}
+#csm-panel .csm-pg-recent li{display:flex;gap:8px;justify-content:space-between;padding:3px 0;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
+#csm-panel .csm-pg-recent li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#csm-panel .csm-pg-recent li b{font-family:"Barlow Semi Condensed","M PLUS 2",sans-serif;color:var(--fg);font-weight:600}
+@media (prefers-reduced-motion:reduce){#csm-panel .csm-pg-bar i{transition:none}}`;
   // サイトと同じ書体を読み込む（Google Fonts）
   if (!document.getElementById("csm-font")) {
     const lk = document.createElement("link");
@@ -331,8 +355,57 @@
     btn("csm-log", "プレイ履歴から取得", onPlaylog, onPlaylog) +
     (onPlaylog ? "" : `<p class="csm-hint"><a href="${BASE}record/playlog">プレイ履歴ページ</a>を開いて、もう一度実行すると使えます</p>`) +
     btn("csm-rank", "ランキングから取得", true, !onPlaylog) +
+    `<div id="csm-pg" class="csm-pg" hidden>` +
+    `<div class="csm-pg-bar"><i></i></div>` +
+    `<div class="csm-pg-nums"><b class="csm-pg-count"></b><span class="csm-pg-found"></span><span class="csm-pg-eta"></span></div>` +
+    `<div class="csm-pg-cur"></div><ul class="csm-pg-recent"></ul></div>` +
     `<div id="csm-st" class="csm-st" role="status"></div></div>`;
   document.body.appendChild(panel);
+
+  // CHUNITHM-NET のスマホ向けページは幅 552px で作られ、スマホでは全体が縮小表示される。
+  // パネルだけその縮小分を戻して、どの端末でも普通の文字の大きさで見えるようにする
+  const fit = () => {
+    const vv = window.visualViewport;
+    const sc = vv && vv.scale ? vv.scale : 1;
+    panel.style.zoom = String(Math.min(2.5, Math.max(1, 1 / sc)));
+  };
+  fit();
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
+
+  // 進捗表示。曲名などはページから読んだ文字なので textContent で入れる
+  const fmtSec = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}分${String(sec % 60).padStart(2, "0")}秒` : `${sec}秒`);
+  const progress = (p) => {
+    const box = panel.querySelector("#csm-pg");
+    // 1譜面ずつ読んでいる間は設定欄を畳み、進捗が画面に収まるようにする
+    const opts = panel.querySelector("#csm-rk");
+    if (opts) opts.hidden = !!p && p.phase === "detail";
+    if (!p) { box.hidden = true; return; }
+    box.hidden = false;
+    const q = (c) => box.querySelector(c);
+    if (p.phase === "list") {
+      q(".csm-pg-bar i").style.width = `${Math.round((p.step / p.steps) * 100)}%`;
+      q(".csm-pg-count").textContent = `曲一覧 ${p.step + 1} / ${p.steps}`;
+      q(".csm-pg-found").textContent = `対象 ${p.found} 譜面`;
+      q(".csm-pg-eta").textContent = "";
+      q(".csm-pg-cur").textContent = `${p.diff} の曲一覧を取得中`;
+      q(".csm-pg-recent").textContent = "";
+      return;
+    }
+    q(".csm-pg-bar i").style.width = `${Math.round((p.i / p.total) * 100)}%`;
+    q(".csm-pg-count").textContent = `${p.i + 1} / ${p.total}`;
+    q(".csm-pg-found").textContent = `スコアあり ${p.found} 件`;
+    q(".csm-pg-eta").textContent = `残り 約${fmtSec(p.eta)}`;
+    q(".csm-pg-cur").textContent = `${p.cur.diff} ${p.cur.level}　${p.cur.title}`;
+    const ul = q(".csm-pg-recent");
+    ul.textContent = "";
+    for (const [title, diff, score] of p.recent) {
+      const li = document.createElement("li");
+      const a = document.createElement("span"); a.textContent = `${diff}　${title}`;
+      const b = document.createElement("b"); b.textContent = score.toLocaleString("ja-JP");
+      li.append(a, b);
+      ul.appendChild(li);
+    }
+  };
   const status = (m) => { panel.querySelector("#csm-st").textContent = m; };
   const run = (fn) => async () => {
     const bs = [...panel.querySelectorAll("button")], prev = bs.map((b) => b.disabled);
@@ -341,7 +414,10 @@
     bs.forEach((b, i) => (b.disabled = prev[i]));
   };
 
-  panel.querySelector("#csm-x").onclick = () => panel.remove();
+  panel.querySelector("#csm-x").onclick = () => {
+    if (window.visualViewport) window.visualViewport.removeEventListener("resize", fit);
+    panel.remove();
+  };
   panel.querySelector("#csm-log").onclick = run(async () => {
     const { out, skipped } = parsePlaylog(document);
     status(`${out.length} 件取得。WORLD'S END などの ${skipped} 件は対象外です`);
@@ -373,7 +449,7 @@
         stopFn = fn;
         panel.querySelector("#csm-st").after(stopBtn);
         stopBtn.querySelector("button").onclick = () => { stopFn(); stopBtn.querySelector("button").disabled = true; };
-      }).finally(() => stopBtn.remove());
+      }, progress).finally(() => { stopBtn.remove(); progress(null); });
       if (out && out.length) await send(out, "ranking");
       else if (out) status("スコアのある譜面がありませんでした");
     });
