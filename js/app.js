@@ -141,6 +141,10 @@ function jacket(song, cls = "jk") {
   const u = jacketUrl(song?.jacket);
   return `<img class="${cls}" loading="lazy" src="${esc(u)}" alt="" onerror="this.onerror=null;this.classList.add('noimg');this.removeAttribute('src')">`;
 }
+// ランクの札。CHUNITHM-NET のアイコンの配色に寄せ、S・SS・SSS は文字色で見分けられるようにする
+const RANK_CLASS = { "SSS+": "sp", SSS: "sss", "SS+": "ss", SS: "ss", "S+": "s", S: "s",
+  AAA: "a", AA: "a", A: "a", BBB: "b", BB: "b", B: "b", C: "c", D: "d" };
+const rankBadge = (score) => { const r = rank(score); return `<span class="rk rk-${RANK_CLASS[r]}">${r}</span>`; };
 const diffBadge = (d) => `<span class="dB d-${d}">${d}</span>`;
 const constTxt = (r) => `${r.constVal.toFixed(1)}${r.unknown ? "<small>?</small>" : ""}`;
 
@@ -150,7 +154,7 @@ function card(r, i) {
       <span class="no">#${i + 1}</span>${diffBadge(r.diff)}
       <span class="lbs">${labelChips(r.labels)}</span>
       <span class="rt">${fmt(r.r100)}</span></div>
-    <div class="meta"><b>${num(r.score)}</b> <span class="rk">${rank(r.score)}</span>
+    <div class="meta"><b>${num(r.score)}</b> ${rankBadge(r.score)}
       <span class="cst">${constTxt(r)}</span></div>
     <div class="ttl">${esc(r.song.title)}</div></div>`;
 }
@@ -212,7 +216,7 @@ function viewList() {
         ${hasLabels(r.labels) ? `<div class="lbs-row">${labelChips(r.labels)}</div>` : ""}
         <div class="muted small">${esc(genreShort(r.song.genre))} / Lv.${levelLabel(r.constVal)}</div></td>
       <td>${constTxt(r)}</td>
-      <td>${num(r.score)}<div class="small rk">${rank(r.score)}</div></td>
+      <td>${num(r.score)}<div>${rankBadge(r.score)}</div></td>
       <td>${fmt(r.r100)}</td></tr>`).join("")}
     </tbody></table>
     ${orphans.length ? `<details class="card"><summary>楽曲マスタに見つからないスコア ${orphans.length} 件</summary>
@@ -275,7 +279,7 @@ function viewSuggest() {
     <div class="grid">${shown.map((c) => `
       <div class="scard d-${c.diff}-b" data-key="${esc(c.key)}">
         <div class="jwrap">${jacket(c.song)}${diffBadge(c.diff)}<span class="rt">${c.constVal.toFixed(1)}${c.unknown ? "?" : ""}</span></div>
-        <div class="meta">目標 <b>${num(c.tgt)}</b> <span class="rk">${rank(c.tgt)}</span></div>
+        <div class="meta">目標 <b>${num(c.tgt)}</b> ${rankBadge(c.tgt)}</div>
         <div class="meta small muted">現在 ${c.cur ? num(c.cur) : "未登録"}</div>
         <div class="ttl">${esc(c.song.title)}</div></div>`).join("")}</div>`;
 
