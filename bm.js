@@ -108,28 +108,28 @@
   function rankingOptions() {
     const box = document.createElement("div");
     box.id = "csm-rk";
-    box.style.cssText = "border-top:1px solid rgba(255,255,255,.2);margin-top:8px;padding-top:8px;font-size:13px";
+    box.className = "csm-box";
     const lvOpts = (sel) => {
       const o = [];
       for (let n = 0; n <= LEVEL_MAX; n++) o.push(`<option value="${n}" ${n === sel ? "selected" : ""}>${levelName(n)}</option>`);
       return o.join("");
     };
-    const sel = "color:#000;font-size:14px";
-    const radio = (v, label, on) => `<label style="margin-right:10px;white-space:nowrap"><input type="radio" name="csm-flt" value="${v}" ` +
-      `${on ? "checked" : ""}> ${label}</label>`;
+    const chip = (type, name, v, label, on) =>
+      `<label><input type="${type}" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}</span></label>`;
     box.innerHTML =
-      `<div style="margin-bottom:4px">取得する難易度</div>` +
-      RANK_DIFFS.map(([k, d]) => `<label style="margin-right:8px;white-space:nowrap"><input type="checkbox" value="${k}" ` +
-        `${d === "MAS" || d === "ULT" ? "checked" : ""}> ${d}</label>`).join("") +
-      `<div style="margin:6px 0">レベル <select id="csm-lv" style="${sel}">${lvOpts(20)}</select> 〜 ` +
-      `<select id="csm-lv2" style="${sel}">${lvOpts(LEVEL_MAX)}</select></div>` +
-      `<div style="margin:6px 0">${radio("all", "すべて", true)}${radio("new", "未登録")}${radio("reg", "登録済み")}</div>` +
-      `<div style="margin:6px 0">間隔 <select id="csm-wait" style="${sel}">` +
+      `<div class="csm-row"><span>難易度</span><div class="csm-chips">` +
+      RANK_DIFFS.map(([k, d]) => chip("checkbox", "csm-diff", k, d, d === "MAS" || d === "ULT")).join("") + `</div></div>` +
+      `<div class="csm-row"><span>レベル</span><div class="csm-range"><select id="csm-lv">${lvOpts(20)}</select>〜` +
+      `<select id="csm-lv2">${lvOpts(LEVEL_MAX)}</select></div></div>` +
+      `<div class="csm-row"><span>対象</span><div class="csm-seg">` +
+      chip("radio", "csm-flt", "all", "すべて", true) + chip("radio", "csm-flt", "new", "未登録") + chip("radio", "csm-flt", "reg", "登録済み") +
+      `</div></div>` +
+      `<div class="csm-row"><span>間隔</span><div><select id="csm-wait">` +
       [[100, "0.1秒"], [300, "0.3秒"], [500, "0.5秒"], [1000, "1秒"]].map(([v, l]) =>
-        `<option value="${v}" ${v === 100 ? "selected" : ""}>${l}</option>`).join("") + `</select></div>` +
-      `<div style="font-size:11px;opacity:.75">1譜面ずつ順番に読み込みます。エラーが続くときは間隔を長くしてください。` +
-      `未登録・登録済みで絞るときは、サイトの登録状況を確認する小さなウィンドウが開きます。</div>` +
-      btn("csm-rk-go", "この条件で取得を開始");
+        `<option value="${v}" ${v === 100 ? "selected" : ""}>${l}</option>`).join("") + `</select></div></div>` +
+      `<p class="csm-note">1譜面ずつ順番に読み込みます。エラーが続くときは間隔を長くしてください。` +
+      `未登録・登録済みで絞るときは、サイトの登録状況を確認する小さなウィンドウが開きます。</p>` +
+      btn("csm-rk-go", "この条件で取得を開始", true, true);
     return box;
   }
 
@@ -258,23 +258,72 @@
     }
   }
 
+  // ------------------------------------------------------------ 見た目（サイトと同じ配色・部品。端末のライト／ダーク設定に合わせる）
+  const CSS = `
+#csm-panel{--bg:#f5f4f0;--panel:#fff;--sunk:#efede7;--line:#e2dfd7;--line-strong:#cfcbc1;--fg:#1d1e22;--fg-soft:#3c3e45;--mut:#74767d;--acc:#2f4b8f;
+  position:fixed;left:10px;right:10px;bottom:10px;z-index:2147483647;max-width:420px;margin:0 auto;box-sizing:border-box;
+  background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.28);
+  font:14px/1.6 "Inter","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;text-align:left;-webkit-font-smoothing:antialiased;max-height:calc(100vh - 20px);overflow:auto}
+@media (prefers-color-scheme:dark){#csm-panel{--bg:#131417;--panel:#1b1c20;--sunk:#16171a;--line:#2a2b31;--line-strong:#3a3c43;
+  --fg:#e8e6e1;--fg-soft:#c9c7c2;--mut:#8e9097;--acc:#a8b8e6;box-shadow:0 18px 48px rgba(0,0,0,.6)}}
+#csm-panel *{box-sizing:border-box;font:inherit;letter-spacing:normal;text-shadow:none}
+#csm-panel .csm-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+#csm-panel .csm-brand{font-weight:700;font-size:15px;letter-spacing:-.02em;color:var(--fg)}
+#csm-panel .csm-brand::after{content:"";display:inline-block;width:5px;height:5px;margin-left:3px;border-radius:50%;background:var(--acc);vertical-align:1px}
+#csm-panel .csm-sub{color:var(--mut);font-size:12px}
+#csm-panel .csm-x{margin-left:auto;width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:transparent;
+  color:var(--fg-soft);font-size:16px;line-height:1;cursor:pointer}
+#csm-panel .csm-body{padding:12px 14px 14px}
+#csm-panel .csm-btn{display:block;width:100%;margin:0 0 8px;padding:10px 14px;border:1px solid var(--line-strong);border-radius:8px;
+  background:var(--panel);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;text-align:center}
+#csm-panel .csm-btn.primary{background:var(--fg);border-color:var(--fg);color:var(--panel)}
+#csm-panel .csm-btn:disabled{opacity:.4;cursor:default}
+#csm-panel .csm-btn[aria-expanded="true"]{border-color:var(--fg)}
+#csm-panel .csm-hint{margin:-2px 0 10px;font-size:12px;color:var(--mut)}
+#csm-panel a{color:var(--acc);text-decoration:underline;text-underline-offset:3px}
+#csm-panel .csm-box{margin:4px 0 10px;padding:12px;background:var(--sunk);border-radius:8px}
+#csm-panel .csm-row{display:grid;grid-template-columns:4.5em 1fr;align-items:center;gap:8px;margin:0 0 10px}
+#csm-panel .csm-row > span{font-size:12px;color:var(--mut)}
+#csm-panel .csm-chips,#csm-panel .csm-seg{display:flex;flex-wrap:wrap;gap:4px}
+#csm-panel .csm-chips label,#csm-panel .csm-seg label{position:relative;cursor:pointer;margin:0}
+#csm-panel .csm-chips input,#csm-panel .csm-seg input{position:absolute;opacity:0;width:0;height:0;margin:0}
+#csm-panel .csm-chips span,#csm-panel .csm-seg span{display:inline-block;padding:3px 9px;border:1px solid var(--line-strong);border-radius:6px;
+  font-size:12px;font-weight:600;color:var(--mut);background:var(--panel)}
+#csm-panel .csm-chips input:checked + span,#csm-panel .csm-seg input:checked + span{background:var(--fg);border-color:var(--fg);color:var(--panel)}
+#csm-panel .csm-chips input:focus-visible + span,#csm-panel .csm-seg input:focus-visible + span{outline:2px solid var(--acc);outline-offset:1px}
+#csm-panel select{appearance:auto;-webkit-appearance:menulist;height:auto;margin:0;padding:4px 6px;border:1px solid var(--line-strong);
+  border-radius:6px;background:var(--panel);color:var(--fg);font-size:14px}
+#csm-panel .csm-range{display:flex;align-items:center;gap:6px;color:var(--mut)}
+#csm-panel .csm-note{margin:0 0 10px;font-size:11px;line-height:1.6;color:var(--mut)}
+#csm-panel .csm-box .csm-btn{margin:0}
+#csm-panel .csm-st{min-height:1.4em;font-size:12px;color:var(--fg-soft)}
+#csm-panel .csm-st:empty{display:none}
+#csm-panel .csm-diag{margin-top:8px}`;
+  if (!document.getElementById("csm-style")) {
+    const st = document.createElement("style");
+    st.id = "csm-style";
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
   // ------------------------------------------------------------ UI
   const onPlaylog = document.querySelectorAll(".play_musicdata_title").length > 0;
+  const btn = (id, label, enabled = true, primary = false) =>
+    `<button type="button" id="${id}" class="csm-btn${primary ? " primary" : ""}" ${enabled ? "" : "disabled"}>${label}</button>`;
 
   const panel = document.createElement("div");
   panel.id = "csm-panel";
-  panel.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;background:#1d2230;color:#fff;" +
-    "border-radius:12px;padding:12px;font:14px/1.5 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.5);max-width:420px;margin:auto";
-  const btn = (id, label, enabled = true) =>
-    `<button id="${id}" ${enabled ? "" : "disabled"} style="display:block;width:100%;margin:6px 0;padding:10px;border:0;border-radius:8px;` +
-    `font-size:14px;font-weight:bold;color:#fff;background:${enabled ? "#ff5a00" : "#555"}">${label}</button>`;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "chuni-score スコア取込");
   panel.innerHTML =
-    `<div style="font-weight:bold;margin-bottom:4px">スコア取込</div>` +
-    btn("csm-log", "プレイ履歴から取得", onPlaylog) +
-    (onPlaylog ? "" : `<div style="font-size:12px;opacity:.8">→ <a style="color:#8cf" href="${BASE}record/playlog">プレイ履歴ページ</a>を開いて、もう一度実行してください</div>`) +
-    btn("csm-rank", "ランキングから取得") +
-    `<div id="csm-st" style="font-size:12px;opacity:.85;min-height:1.5em"></div>` +
-    `<button id="csm-x" style="background:none;border:0;color:#aaa;width:100%;padding:6px">閉じる</button>`;
+    `<div class="csm-head"><span class="csm-brand">chuni-score</span><span class="csm-sub">スコア取込</span>` +
+    `<button type="button" class="csm-x" id="csm-x" aria-label="閉じる">×</button></div>` +
+    `<div class="csm-body">` +
+    btn("csm-log", "プレイ履歴から取得", onPlaylog, onPlaylog) +
+    (onPlaylog ? "" : `<p class="csm-hint"><a href="${BASE}record/playlog">プレイ履歴ページ</a>を開いて、もう一度実行すると使えます</p>`) +
+    btn("csm-rank", "ランキングから取得", true, !onPlaylog) +
+    `<div id="csm-st" class="csm-st" role="status"></div></div>`;
   document.body.appendChild(panel);
   const status = (m) => { panel.querySelector("#csm-st").textContent = m; };
   const run = (fn) => async () => {
@@ -291,11 +340,14 @@
     await send(out, "playlog");
   });
   panel.querySelector("#csm-rank").onclick = () => {
-    if (panel.querySelector("#csm-rk")) return;
+    const open = panel.querySelector("#csm-rk");
+    const rankBtn = panel.querySelector("#csm-rank");
+    if (open) { open.remove(); rankBtn.setAttribute("aria-expanded", "false"); return; }
     const box = rankingOptions();
-    panel.querySelector("#csm-st").before(box);
+    rankBtn.after(box);
+    rankBtn.setAttribute("aria-expanded", "true");
     box.querySelector("#csm-rk-go").onclick = run(async () => {
-      const keys = [...box.querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value);
+      const keys = [...box.querySelectorAll('input[name="csm-diff"]:checked')].map((c) => c.value);
       if (!keys.length) { status("難易度を1つ以上選んでください"); return; }
       let minLevel = Number(box.querySelector("#csm-lv").value);
       let maxLevel = Number(box.querySelector("#csm-lv2").value);
