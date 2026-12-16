@@ -263,13 +263,13 @@
 #csm-panel{--bg:#f5f4f0;--panel:#fff;--sunk:#efede7;--line:#e2dfd7;--line-strong:#cfcbc1;--fg:#1d1e22;--fg-soft:#3c3e45;--mut:#74767d;--acc:#2f4b8f;
   position:fixed;left:10px;right:10px;bottom:10px;z-index:2147483647;max-width:420px;margin:0 auto;box-sizing:border-box;
   background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.28);
-  font:14px/1.6 "Inter","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  font:14px/1.6 "M PLUS 2","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
   font-variant-numeric:tabular-nums;text-align:left;-webkit-font-smoothing:antialiased;max-height:calc(100vh - 20px);overflow:auto}
 @media (prefers-color-scheme:dark){#csm-panel{--bg:#131417;--panel:#1b1c20;--sunk:#16171a;--line:#2a2b31;--line-strong:#3a3c43;
   --fg:#e8e6e1;--fg-soft:#c9c7c2;--mut:#8e9097;--acc:#a8b8e6;box-shadow:0 18px 48px rgba(0,0,0,.6)}}
 #csm-panel *{box-sizing:border-box;font:inherit;letter-spacing:normal;text-shadow:none}
 #csm-panel .csm-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
-#csm-panel .csm-brand{font-weight:700;font-size:15px;letter-spacing:-.02em;color:var(--fg)}
+#csm-panel .csm-brand{font-family:"Barlow Semi Condensed","M PLUS 2",sans-serif;font-weight:700;font-size:17px;letter-spacing:0;color:var(--fg)}
 #csm-panel .csm-brand::after{content:"";display:inline-block;width:5px;height:5px;margin-left:3px;border-radius:50%;background:var(--acc);vertical-align:1px}
 #csm-panel .csm-sub{color:var(--mut);font-size:12px}
 #csm-panel .csm-x{margin-left:auto;width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:transparent;
@@ -300,6 +300,14 @@
 #csm-panel .csm-st{min-height:1.4em;font-size:12px;color:var(--fg-soft)}
 #csm-panel .csm-st:empty{display:none}
 #csm-panel .csm-diag{margin-top:8px}`;
+  // サイトと同じ書体を読み込む（Google Fonts）
+  if (!document.getElementById("csm-font")) {
+    const lk = document.createElement("link");
+    lk.id = "csm-font";
+    lk.rel = "stylesheet";
+    lk.href = "https://fonts.googleapis.com/css2?family=M+PLUS+2:wght@400;500;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap";
+    document.head.appendChild(lk);
+  }
   if (!document.getElementById("csm-style")) {
     const st = document.createElement("style");
     st.id = "csm-style";

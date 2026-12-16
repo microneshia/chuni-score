@@ -47,11 +47,18 @@
   --lb-fc: #7ccf98; --lb-aj: #e5c475; --lb-ajc: #f2a27a; --lb-chain: #8cc4ef;
 }
 
+/* ================================================================ 書体
+   本文は M PLUS 2、数字とロゴは幅の狭い Barlow Semi Condensed（スコアボードの雰囲気） */
+:root{
+  --f-body:"M PLUS 2","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  --f-num:"Barlow Semi Condensed",var(--f-body);
+}
+
 /* ================================================================ 基本 */
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);
-  font:14px/1.6 "Inter","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  font:14px/1.6 var(--f-body);
   font-feature-settings:"palt" 1;font-variant-numeric:tabular-nums;
   padding-bottom:env(safe-area-inset-bottom);-webkit-font-smoothing:antialiased}
 a{color:var(--acc);text-underline-offset:3px}
@@ -61,12 +68,12 @@ a{color:var(--acc);text-underline-offset:3px}
 header{position:sticky;top:0;z-index:10;background:var(--hdr-bg);backdrop-filter:saturate(1.2) blur(10px);
   -webkit-backdrop-filter:saturate(1.2) blur(10px);border-bottom:1px solid var(--line)}
 .top{display:flex;align-items:center;gap:14px;max-width:1100px;margin:auto;padding:10px 16px;min-height:52px}
-.brand{font-weight:700;font-size:17px;letter-spacing:-.02em;color:var(--fg);text-decoration:none;white-space:nowrap}
+.brand{font-weight:700;font-size:19px;letter-spacing:0;color:var(--fg);text-decoration:none;white-space:nowrap}
 .brand::after{content:"";display:inline-block;width:5px;height:5px;margin-left:3px;border-radius:50%;background:var(--acc);vertical-align:1px}
 h1{font-size:17px;margin:0}
 .crumb{color:var(--mut);font-size:13px;white-space:nowrap}
 .rate{margin-left:auto;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
-.rate span{font-size:10px;letter-spacing:.14em;color:var(--mut);font-weight:600}
+.rate > span{font-size:10px;letter-spacing:.14em;color:var(--mut);font-weight:600}
 .rate b{font-size:20px;font-weight:600;color:var(--num);letter-spacing:-.01em}
 body:not(.signed-in) .hdr-link{margin-left:auto}
 .hdr-link{font-size:13px;color:var(--mut);text-decoration:none;white-space:nowrap}
@@ -118,7 +125,7 @@ textarea{width:100%;font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size
 
 /* ================================================================ ログイン前 */
 .landing{display:flex;flex-direction:column;align-items:center;gap:6px;padding:18vh 16px 0;text-align:center}
-.landing-title{font-size:34px;font-weight:700;letter-spacing:-.03em;margin:0}
+.landing-title{font-size:38px;font-weight:700;letter-spacing:0;margin:0}
 .landing .muted{margin:0 0 22px}
 .landing .btn{min-width:220px;padding:11px 18px}
 .guide-link{display:block;margin-top:14px;font-size:13px}
@@ -235,8 +242,8 @@ code{background:var(--sunk);border:1px solid var(--line);padding:0 4px;border-ra
 /* ================================================================ スマホ */
 @media(max-width:560px){
   .top{gap:10px;padding:8px 12px}
-  .brand{font-size:15px}
-  .rate span{display:none}
+  .brand{font-size:17px}
+  .rate > span{display:none}
   .rate b{font-size:18px}
   #viewSel{max-width:6.5em}
   .hdr-link{display:inline-grid;place-items:center;width:32px;height:32px;border:1px solid var(--line);border-radius:8px;
@@ -265,3 +272,17 @@ code{background:var(--sunk);border:1px solid var(--line);padding:0 4px;border-ra
 .jwrap .lb-fc{color:#8fe0a8}.jwrap .lb-aj{color:#f1d38a}.jwrap .lb-ajc{color:#ffb48a}
 .jwrap .lb-chain-gold{color:#f1d38a}.jwrap .lb-chain-platinum{color:#dfe6f0}.jwrap .lb-chain-rainbow{color:#ffb48a}
 .form .row-wrap label{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0}
+
+/* ================================================================ レートの色（CHUNITHM のレート色＋濃いフチ） */
+.rv{position:relative;display:inline-block;isolation:isolate;font-weight:700}
+.rv::before{content:attr(data-v);position:absolute;left:0;top:0;z-index:-1;color:#2a160e;-webkit-text-stroke:.08em #2a160e}
+.rf{position:relative}
+.rc-gr{color:#4be25a}.rc-or{color:#ffc21a}.rc-re{color:#ff5a6e}.rc-pu{color:#ee5cee}.rc-br{color:#f0913a}
+.rc-si{color:#9fe6ff}.rc-go{color:#ffd83a}.rc-pl{color:#fff6dc}
+.rc-rb,.rc-kw{-webkit-background-clip:text;background-clip:text;color:transparent}
+.rc-rb{background-image:linear-gradient(90deg,#ff9977,#e8ff5a,#4dffc4,#5ee8ff,#d2a8ff)}
+.rc-kw{background-image:linear-gradient(90deg,#ff4d8d,#ffb020,#3ddc84,#38b6ff,#b06bff)}
+
+/* 数字とロゴは Barlow Semi Condensed */
+.brand,.landing-title,.rv,.rate b,.meta b,.cst,.jwrap .rt,.jwrap .no,.sum b,.big,.tbl td:nth-child(n+3),input[type=number]{
+  font-family:var(--f-num)}

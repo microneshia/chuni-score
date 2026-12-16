@@ -131,7 +131,7 @@ function render() {
   document.body.classList.toggle("readonly", !isMine());
 
   const f = framesOf(viewing());
-  $("#rating").textContent = f.total ? fmt(f.total) : "-";
+  $("#rating").innerHTML = f.total ? rateHtml(f.total) : "-";
 
   const V = { frame: viewFrame, list: viewList, sug: viewSuggest, cmp: viewCompare, import: viewImport, settings: viewSettings };
   V[S.tab]();
@@ -141,6 +141,14 @@ function jacket(song, cls = "jk") {
   const u = jacketUrl(song?.jacket);
   return `<img class="${cls}" loading="lazy" src="${esc(u)}" alt="" onerror="this.onerror=null;this.classList.add('noimg');this.removeAttribute('src')">`;
 }
+// レートの数字。CHUNITHM のレート色で塗り、後ろに濃いフチの層を重ねる（v100 は 0.01 単位）
+const RATE_TIERS = [[1700, "kw"], [1600, "rb"], [1525, "pl"], [1450, "go"], [1325, "si"], [1200, "br"],
+  [1000, "pu"], [700, "re"], [400, "or"], [-Infinity, "gr"]];
+const rateHtml = (v100) => {
+  const t = fmt(v100);
+  const c = RATE_TIERS.find(([b]) => v100 >= b)[1];
+  return `<span class="rv" data-v="${t}"><span class="rf rc-${c}">${t}</span></span>`;
+};
 // ランクの札。CHUNITHM-NET のアイコンの配色に寄せ、S・SS・SSS は文字色で見分けられるようにする
 const RANK_CLASS = { "SSS+": "sp", SSS: "sss", "SS+": "ss", SS: "ss", "S+": "s", S: "s",
   AAA: "a", AA: "a", A: "a", BBB: "b", BB: "b", B: "b", C: "c", D: "d" };
@@ -153,7 +161,7 @@ function card(r, i) {
     <div class="jwrap">${jacket(r.song)}
       <span class="no">#${i + 1}</span>${diffBadge(r.diff)}
       <span class="lbs">${labelChips(r.labels)}</span>
-      <span class="rt">${fmt(r.r100)}</span></div>
+      <span class="rt">${rateHtml(r.r100)}</span></div>
     <div class="meta"><b>${num(r.score)}</b> ${rankBadge(r.score)}
       <span class="cst">${constTxt(r)}</span></div>
     <div class="ttl">${esc(r.song.title)}</div></div>`;
@@ -167,13 +175,13 @@ function viewFrame() {
   const need = needForTarget(target, f);
   $("#main").innerHTML = `
     <div class="card sum">
-      <div><span class="muted">レート</span><b class="big">${fmt(f.total)}</b></div>
-      <div><span class="muted">ベスト枠平均</span><b>${fmt(f.bestAvg)}</b></div>
-      <div><span class="muted">新曲枠平均</span><b>${fmt(f.newAvg)}</b></div>
-      <div><span class="muted">ベスト枠ボーダー</span><b>${fmt(f.bestBorder)}</b></div>
-      <div><span class="muted">新曲枠ボーダー</span><b>${fmt(f.newBorder)}</b></div>
-      <div class="wide muted">${target.toFixed(2)} に必要：ベスト枠平均 <b>${fmt(need.best)}</b>
-        ／ 新曲枠平均 <b>${fmt(need.neu)}</b></div>
+      <div><span class="muted">レート</span><b class="big">${rateHtml(f.total)}</b></div>
+      <div><span class="muted">ベスト枠平均</span><b>${rateHtml(f.bestAvg)}</b></div>
+      <div><span class="muted">新曲枠平均</span><b>${rateHtml(f.newAvg)}</b></div>
+      <div><span class="muted">ベスト枠ボーダー</span><b>${rateHtml(f.bestBorder)}</b></div>
+      <div><span class="muted">新曲枠ボーダー</span><b>${rateHtml(f.newBorder)}</b></div>
+      <div class="wide muted">${target.toFixed(2)} に必要：ベスト枠平均 <b>${rateHtml(need.best)}</b>
+        ／ 新曲枠平均 <b>${rateHtml(need.neu)}</b></div>
     </div>
     <h2>ベスト枠 <small>(${f.best.length}/30)</small></h2>
     <div class="grid">${f.best.map(card).join("") || `<p class="muted">データがありません</p>`}</div>
@@ -217,7 +225,7 @@ function viewList() {
         <div class="muted small">${esc(genreShort(r.song.genre))} / Lv.${levelLabel(r.constVal)}</div></td>
       <td>${constTxt(r)}</td>
       <td>${num(r.score)}<div>${rankBadge(r.score)}</div></td>
-      <td>${fmt(r.r100)}</td></tr>`).join("")}
+      <td>${rateHtml(r.r100)}</td></tr>`).join("")}
     </tbody></table>
     ${orphans.length ? `<details class="card"><summary>楽曲マスタに見つからないスコア ${orphans.length} 件</summary>
       <p class="muted small">削除曲、またはIDが変わった可能性があります。</p>
@@ -273,7 +281,7 @@ function viewSuggest() {
       <label>難易度 ${diffSelect("sd", st.diff, "すべて")}</label>
       <label><input id="sx" type="checkbox" ${st.exclude ? "checked" : ""}> 登録済み譜面を除外</label>
       <label>表示件数 <input id="sl" type="number" min="1" max="200" value="${st.limit}"></label>
-      <p class="muted small">ボーダー ${fmt(border)} → 単曲レート <b>${fmt(need)}</b> 以上になる目標スコアを表示します。現在この枠には ${frame.length} 曲が入っています。</p>
+      <p class="muted small">ボーダー ${rateHtml(border)} → 単曲レート <b>${rateHtml(need)}</b> 以上になる目標スコアを表示します。現在この枠には ${frame.length} 曲が入っています。</p>
     </div>
     <p class="muted">${out.length} 譜面中 ${shown.length} 件を目標スコアが低い順に表示</p>
     <div class="grid">${shown.map((c) => `
@@ -329,8 +337,8 @@ function viewCompare() {
         <option value="const" ${st.sort === "const" ? "selected" : ""}>定数順</option></select>
     </div>
     <div class="card sum">
-      <div><span class="muted">${esc(A.name)}</span><b class="big">${fmt(fa.total)}</b></div>
-      <div><span class="muted">${esc(B.name)}</span><b class="big">${fmt(fb.total)}</b></div>
+      <div><span class="muted">${esc(A.name)}</span><b class="big">${rateHtml(fa.total)}</b></div>
+      <div><span class="muted">${esc(B.name)}</span><b class="big">${rateHtml(fb.total)}</b></div>
       <div class="wide">共通 ${both.length} 譜面：<b class="win">${win} 勝</b> / <b class="lose">${lose} 敗</b> / ${both.length - win - lose} 分</div>
     </div>
     <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th><th>差</th></tr></thead><tbody>
