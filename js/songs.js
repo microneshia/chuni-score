@@ -16,7 +16,7 @@ export async function loadSongs() {
   if (!data) throw lastErr ?? new Error("songs.json を取得できませんでした");
 
   const list = Array.isArray(data) ? data : data.songs;
-  const byId = new Map(), byTitle = new Map(), byNorm = new Map(), charts = [];
+  const byId = new Map(), byTitle = new Map(), byNorm = new Map(), byJacket = new Map(), byIdx = new Map(), charts = [];
   const push = (m, k, v) => (m.get(k) ?? m.set(k, []).get(k)).push(v);
 
   for (const s of list) {
@@ -33,6 +33,8 @@ export async function loadSongs() {
     }
     if (!Object.keys(s.c).length) continue; // WORLD'S END のみの曲などは対象外
     byId.set(s.id, s);
+    if (s.jacket) byJacket.set(String(s.jacket).toLowerCase(), s);
+    if (s.official_idx != null) byIdx.set(String(s.official_idx), s);
     push(byTitle, s.title, s);
     push(byNorm, norm(s.title), s);
   }
@@ -42,6 +44,11 @@ export async function loadSongs() {
     let c = (byTitle.get(title) ?? []).filter((s) => s.c[diff]);
     if (!c.length) c = (byNorm.get(norm(title)) ?? []).filter((s) => s.c[diff]);
     return c;
+  }
+  // CHUNITHM-NET から来た手がかり（{ j: ジャケットID } か { i: 公式の曲番号 }）で曲を特定する。その難易度が無ければ null
+  function findRef(ref, diff) {
+    const s = ref?.j ? byJacket.get(String(ref.j).toLowerCase()) : ref?.i != null ? byIdx.get(String(ref.i)) : null;
+    return s && s.c[diff] ? s : null;
   }
   function search(q, limit = 30) {
     const n = norm(q);
@@ -55,5 +62,5 @@ export async function loadSongs() {
     }
     return out;
   }
-  return { list, byId, charts, find, search };
+  return { list, byId, charts, find, findRef, search };
 }

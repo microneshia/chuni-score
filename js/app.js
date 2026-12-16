@@ -76,9 +76,11 @@ onAuthStateChanged(auth, async (user) => {
     if (!S.users.has(user.uid)) {
       const init = { name: user.displayName ?? "名無し", scores: {}, settings: { target: DEFAULT_TARGET } };
       await setDoc(doc(db, "users", user.uid), { ...init, updatedAt: serverTimestamp() });
-      S.users.set(user.uid, { ...init, labels: {} });
+      S.users.set(user.uid, { ...init, labels: {}, held: {} });
     }
     S.viewUid = user.uid;
+    const auto = await autoApplyHeld();
+    if (auto) toast(`保留中だったスコア ${auto} 件を、楽曲データに追加されたので反映しました`, 5000);
     await hashReady;
     const p = sessionStorage.getItem("pendingImport");
     if (p) {
@@ -103,8 +105,33 @@ async function loadAllUsers() {
   S.users.clear();
   snap.forEach((d) => {
     const v = d.data();
-    S.users.set(d.id, { name: v.name ?? "?", scores: v.scores ?? {}, labels: v.labels ?? {}, settings: v.settings ?? {} });
+    S.users.set(d.id, { name: v.name ?? "?", scores: v.scores ?? {}, labels: v.labels ?? {}, held: v.pending ?? {}, settings: v.settings ?? {} });
   });
+}
+
+// ---------------------------------------------------------------- 保留中のスコア
+// 楽曲データに見つからなかったスコアは Firestore の pending に「難易度|曲名」で保存しておき、
+// 楽曲データに曲が追加されたら確認して反映する
+const heldKey = (title, diff) => `${diff}|${title}`;
+// 保留の候補曲。手がかり（ジャケットIDか公式の曲番号）があればそれで特定し、無ければ曲名で探す
+const heldCands = (h) => {
+  if (!S.songs) return [];
+  const exact = h.ref ? S.songs.findRef(h.ref, h.diff) : null;
+  return exact ? [exact] : S.songs.find(h.title, h.diff);
+};
+// 同名曲が複数あって自動では決められない保留の件数
+const heldNeedPick = (u) => Object.values(u?.held ?? {}).filter((h) => heldCands(h).length > 1).length;
+
+// 楽曲データで曲がひとつに決まる保留を自動で反映する。反映した件数を返す
+async function autoApplyHeld() {
+  let n = 0;
+  for (const [hk, h] of Object.entries(me()?.held ?? {})) {
+    const c = heldCands(h);
+    if (c.length !== 1) continue;
+    try { await applyHeld(hk, `${c[0].id}|${h.diff}`); n++; }
+    catch (e) { console.error(e); break; }
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------- データ変換
@@ -173,7 +200,10 @@ function viewFrame() {
   const f = framesOf(u);
   const target = u.settings?.target ?? DEFAULT_TARGET;
   const need = needForTarget(target, f);
+  const pick = isMine() ? heldNeedPick(u) : 0;
   $("#main").innerHTML = `
+    ${pick ? `<div class="card hl row-wrap"><span>保留中のスコアのうち ${pick} 件は、同じ名前の曲があるため、どの曲か選んでから反映してください。</span>
+      <button class="btn" id="goHeld">確認する</button></div>` : ""}
     <div class="card sum">
       <div><span class="muted">レート</span><b class="big">${rateHtml(f.total)}</b></div>
       <div><span class="muted">ベスト枠平均</span><b>${rateHtml(f.bestAvg)}</b></div>
@@ -188,6 +218,7 @@ function viewFrame() {
     <h2>新曲枠 <small>(${f.neu.length}/20)</small></h2>
     <div class="grid">${f.neu.map(card).join("") || `<p class="muted">データがありません</p>`}</div>`;
   bindDetail($("#main"));
+  $("#goHeld")?.addEventListener("click", () => { S.tab = "import"; render(); });
 }
 
 // ---- スコア一覧
@@ -362,6 +393,7 @@ function viewImport() {
   const p = S.pending;
   $("#main").innerHTML = `
     ${p ? previewHtml(p) : ""}
+    ${heldHtml()}
     <div class="card">
       <h3>① ブックマークレット</h3>
       <div class="row-wrap">
@@ -408,6 +440,67 @@ function viewImport() {
     a.click();
   });
   if (p) bindPreview();
+  bindHeld();
+}
+
+function heldHtml() {
+  const list = Object.entries(me().held ?? {});
+  if (!list.length) return "";
+  list.sort(([, a], [, b]) => (heldCands(b).length > 0) - (heldCands(a).length > 0) || (b.at ?? 0) - (a.at ?? 0));
+  const ready = list.filter(([, h]) => heldCands(h).length).length;
+  return `<div class="card" id="held">
+    <h3>保留中のスコア <small class="muted">${list.length} 件</small></h3>
+    <p class="small muted">取り込んだときに楽曲データに無かった曲です。楽曲データに追加されると、次にサイトを開いたときに自動で反映されます。同じ名前の曲があるものは、選んでから反映してください。</p>
+    ${ready ? `<div class="row-wrap" style="margin:8px 0"><button class="btn primary" id="heldAll">反映できる ${ready} 件をすべて反映</button></div>` : ""}
+    <table class="dtbl"><tbody>${list.map(([hk, h]) => {
+      const c = heldCands(h);
+      const cur = c.length === 1 ? me().scores[`${c[0].id}|${h.diff}`] : null;
+      const state = !c.length ? `<span class="muted small">楽曲データ待ち</span>`
+        : c.length === 1 ? `<span class="small win">反映できます</span>${cur != null ? `<span class="muted small">　登録済み ${num(cur)}</span>` : ""}`
+        : `<select data-hpick="${esc(hk)}"><option value="">同名曲を選択…</option>${c.map((s) =>
+            `<option value="${s.id}">${esc(s.artist)} / ${esc(s.genre)}</option>`).join("")}</select>`;
+      return `<tr><td>${diffBadge(h.diff)} ${esc(h.title)}<div>${state}</div></td>
+        <td class="n">${num(h.score)} ${rankBadge(h.score)}${hasLabels(h.labels) ? `<div class="lbs-row">${labelChips(h.labels)}</div>` : ""}</td>
+        <td class="n"><div class="row-wrap" style="justify-content:flex-end">
+          ${c.length ? `<button class="btn small-btn" data-happly="${esc(hk)}">反映</button>` : ""}
+          <button class="btn small-btn danger" data-hdel="${esc(hk)}">削除</button></div></td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+function bindHeld() {
+  const box = $("#held");
+  if (!box) return;
+  const target = (hk) => {
+    const h = me().held[hk];
+    const c = heldCands(h);
+    if (c.length === 1) return `${c[0].id}|${h.diff}`;
+    const picked = box.querySelector(`[data-hpick="${CSS.escape(hk)}"]`)?.value;
+    return picked ? `${picked}|${h.diff}` : null;
+  };
+  const done = (msg) => { toast(msg); render(); };
+  box.querySelectorAll("[data-happly]").forEach((b) => b.addEventListener("click", async () => {
+    const hk = b.dataset.happly;
+    const key = target(hk);
+    if (!key) return toast("同名曲のどれかを選んでください");
+    try { await applyHeld(hk, key); done("反映しました"); } catch (e) { toast("失敗: " + e.message, 6000); }
+  }));
+  box.querySelectorAll("[data-hdel]").forEach((b) => b.addEventListener("click", async () => {
+    const h = me().held[b.dataset.hdel];
+    if (!confirm(`保留中の「${h.title}」${h.diff} ${num(h.score)} を削除しますか？`)) return;
+    try { await deleteHeld(b.dataset.hdel); done("削除しました"); } catch (e) { toast("失敗: " + e.message, 6000); }
+  }));
+  $("#heldAll")?.addEventListener("click", async () => {
+    let n = 0;
+    try {
+      for (const [hk, h] of Object.entries(me().held)) {
+        const c = heldCands(h);
+        if (c.length !== 1) continue;   // 同名曲があるものは個別に選んでもらう
+        await applyHeld(hk, `${c[0].id}|${h.diff}`);
+        n++;
+      }
+      done(`${n} 件を反映しました`);
+    } catch (e) { toast("失敗: " + e.message, 6000); render(); }
+  });
 }
 
 async function copy(text) {
@@ -419,17 +512,20 @@ function buildPreview(payload) {
   const cur = me().scores;
   const items = [];
   const best = new Map();
-  for (const [title, diff, score, labels] of payload.r ?? []) {
+  for (const [title, diff, score, labels, ref] of payload.r ?? []) {
     if (!DIFFS.includes(diff) || !Number.isFinite(score)) continue;
     const k = title + "|" + diff;
     const cur = best.get(k);
-    if (!cur) { best.set(k, [title, diff, score, cleanLabels(labels)]); continue; }
+    if (!cur) { best.set(k, [title, diff, score, cleanLabels(labels || {}), ref || null]); continue; }
     if (score > cur[2]) cur[2] = score;
-    cur[3] = mergeLabels(cur[3], cleanLabels(labels));
+    cur[3] = mergeLabels(cur[3], cleanLabels(labels || {}));
+    if (!cur[4] && ref) cur[4] = ref;
   }
-  for (const [title, diff, score, labels] of best.values()) {
-    const cands = S.songs.find(title, diff);
-    const it = { title, diff, score, labels, cands, pick: cands.length === 1 ? cands[0].id : "" };
+  for (const [title, diff, score, labels, ref] of best.values()) {
+    // 手がかり（ジャケットID・公式の曲番号）で特定できればそれを使い、できなければ曲名で探す
+    const exact = ref ? S.songs.findRef(ref, diff) : null;
+    const cands = exact ? [exact] : S.songs.find(title, diff);
+    const it = { title, diff, score, labels, ref, cands, pick: cands.length === 1 ? cands[0].id : "" };
     items.push(it);
   }
   for (const it of items) classify(it, cur);
@@ -466,8 +562,8 @@ function classify(it, cur) {
 
 function previewHtml(p) {
   const by = (s) => p.items.filter((i) => i.state === s);
-  const saveN = by("new").length + by("up").length + by("label").length;
-  const label = { new: "新規", up: "更新", label: "ラベルのみ更新", same: "既存スコア以下のため変化なし", ambiguous: "同名曲があるため選択が必要", unmatched: "楽曲マスタに見つからない" };
+  const saveN = by("new").length + by("up").length + by("label").length + by("unmatched").length;
+  const label = { new: "新規", up: "更新", label: "ラベルのみ更新", same: "既存スコア以下のため変化なし", ambiguous: "同名曲があるため選択が必要", unmatched: "楽曲データに見つからない" };
   const line = (i) => `<li>${diffBadge(i.diff)} ${esc(i.title)}：${i.state === "label" ? num(i.old) : `${i.old != null ? `${num(i.old)} → ` : ""}<b>${num(i.score)}</b>`}` +
     `${i.labelUp ? ` <span class="lbs-row inline">${labelChips(i.newLabels)}</span>` : ""}</li>`;
   return `<div class="card hl">
@@ -477,7 +573,9 @@ function previewHtml(p) {
       ${by("ambiguous").map((i) => `<li>${diffBadge(i.diff)} ${esc(i.title)} ${num(i.score)}
         <select data-amb="${esc(i.title + "|" + i.diff)}"><option value="">選択…</option>${i.cands.map((c) =>
           `<option value="${c.id}">${esc(c.artist)} / ${esc(c.genre)}</option>`).join("")}</select></li>`).join("")}</ul></details>` : ""}
-    ${by("unmatched").length ? `<details><summary>${label.unmatched} ${by("unmatched").length} 件</summary><ul class="small">${by("unmatched").map(line).join("")}</ul></details>` : ""}
+    ${by("unmatched").length ? `<details><summary>${label.unmatched} ${by("unmatched").length} 件</summary>
+      <p class="small muted">保留として保存します。楽曲データに追加されたら、取込画面で確認して反映できます。</p>
+      <ul class="small">${by("unmatched").map(line).join("")}</ul></details>` : ""}
     ${by("same").length ? `<p class="muted small">${label.same} ${by("same").length} 件</p>` : ""}
     <div class="row-wrap"><button class="btn primary" id="pvSave" ${saveN ? "" : "disabled"}>${saveN} 件を保存</button>
     <button class="btn" id="pvCancel">破棄</button></div></div>`;
@@ -492,14 +590,22 @@ function bindPreview() {
   }));
   $("#pvCancel").addEventListener("click", () => { S.pending = null; viewImport(); });
   $("#pvSave").addEventListener("click", async () => {
-    const upd = {}, lupd = {};
+    const upd = {}, lupd = {}, hupd = {};
     for (const i of S.pending.items) {
       if (i.state === "new" || i.state === "up") upd[i.key] = i.score;
       if (i.key && i.labelUp && i.state !== "ambiguous" && i.state !== "unmatched") lupd[i.key] = i.newLabels;
+      if (i.state === "unmatched" && !i.forceKey) {
+        // すでに保留中なら、スコアは高いほう、ラベルは良いほうを残す
+        const hk = heldKey(i.title, i.diff), old = me().held[hk];
+        hupd[hk] = { title: i.title, diff: i.diff, score: Math.max(i.score, old?.score ?? 0),
+          labels: mergeLabels(old?.labels, i.labels), at: Date.now() };
+        const ref = i.ref || old?.ref;
+        if (ref) hupd[hk].ref = ref;
+      }
     }
-    const n = new Set([...Object.keys(upd), ...Object.keys(lupd)]).size;
+    const n = new Set([...Object.keys(upd), ...Object.keys(lupd)]).size + Object.keys(hupd).length;
     try {
-      await saveScores(upd, lupd);
+      await saveScores(upd, lupd, hupd);
       toast(`${n} 件を保存しました`);
       S.pending = null;
       S.tab = "frame";
@@ -681,13 +787,35 @@ function openEdit(key) {
 }
 
 // ---------------------------------------------------------------- Firestore 書き込み
-async function saveScores(upd, lupd = {}) {
-  if (!Object.keys(upd).length && !Object.keys(lupd).length) return;
+async function saveScores(upd, lupd = {}, hupd = {}) {
+  if (!Object.keys(upd).length && !Object.keys(lupd).length && !Object.keys(hupd).length) return;
   const data = { scores: upd, updatedAt: serverTimestamp() };
   if (Object.keys(lupd).length) data.labels = lupd;
+  if (Object.keys(hupd).length) data.pending = hupd;
   await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
   Object.assign(me().scores, upd);
   for (const [k, l] of Object.entries(lupd)) me().labels[k] = mergeLabels(me().labels[k], l);
+  Object.assign(me().held, hupd);
+}
+
+// 保留中のスコアを正式なスコアにする。スコアは高いときだけ、ラベルは良いほうを残し、保留からは消す
+async function applyHeld(hk, key) {
+  const h = me().held[hk];
+  const args = [];
+  const cur = me().scores[key];
+  if (cur == null || h.score > cur) args.push(new FieldPath("scores", key), h.score);
+  const oldL = cleanLabels(me().labels[key]), nl = mergeLabels(oldL, h.labels);
+  if (!sameLabels(oldL, nl)) args.push(new FieldPath("labels", key), nl);
+  args.push(new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
+  await updateDoc(doc(db, "users", S.user.uid), ...args);
+  if (cur == null || h.score > cur) me().scores[key] = h.score;
+  if (!sameLabels(oldL, nl)) me().labels[key] = nl;
+  delete me().held[hk];
+}
+
+async function deleteHeld(hk) {
+  await updateDoc(doc(db, "users", S.user.uid), new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
+  delete me().held[hk];
 }
 
 // 1譜面のスコアとラベルをそのまま書き換える（手動編集用。ラベルを外すこともできる）

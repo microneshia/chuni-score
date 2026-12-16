@@ -61,7 +61,16 @@
     return out;
   }
 
-  // プレイ履歴（拡張機能と同じ抽出ロジック）。1件 = [曲名, 難易度, スコア, ラベル]
+  // ジャケット画像のファイル名（16桁の英数字）。楽曲データの jacket と同じなので曲の特定に使う
+  const jacketOf = (box) => {
+    const img = box.querySelector(".play_jacket_img img");
+    const src = img ? img.getAttribute("data-original") || img.getAttribute("src") || "" : "";
+    const m = src.match(/\/([0-9a-f]{16})\.(?:jpg|png|webp)/i);
+    return m ? m[1].toLowerCase() : "";
+  };
+
+  // プレイ履歴（拡張機能と同じ抽出ロジック）。1件 = [曲名, 難易度, スコア, ラベル, 曲の手がかり]
+  // 曲の手がかり：{ j: ジャケットID } または { i: 公式の曲番号 }。サイト側はこれで曲を特定し、無ければ曲名で探す
   function parsePlaylog(doc) {
     const out = [];
     let skipped = 0;
@@ -72,7 +81,8 @@
       const diff = diffFromImg(b.querySelector(".play_track_result img"));
       const score = parseScore(s.textContent);
       if (!diff) { skipped++; return; }               // WORLD'S END 等
-      if (score !== null) out.push([t.textContent.trim(), diff, score, labelsOf(b)]);
+      const j = jacketOf(b);
+      if (score !== null) out.push([t.textContent.trim(), diff, score, labelsOf(b), j ? { j } : null]);
     });
     return { out, skipped };
   }
@@ -115,7 +125,7 @@
       return o.join("");
     };
     const chip = (type, name, v, label, on) =>
-      `<label><input type="${type}" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}</span></label>`;
+      `<label><input type="${type}" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}<i class="csm-ord"></i></span></label>`;
     box.innerHTML =
       `<div class="csm-row"><span>難易度</span><div class="csm-chips">` +
       RANK_DIFFS.map(([k, d]) => chip("checkbox", "csm-diff", k, d, d === "MAS" || d === "ULT")).join("") + `</div></div>` +
@@ -130,6 +140,20 @@
       `<p class="csm-note">1譜面ずつ順番に読み込みます。エラーが続くときは間隔を長くしてください。` +
       `未登録・登録済みで絞るときは、サイトの登録状況を確認する小さなウィンドウが開きます。</p>` +
       btn("csm-rk-go", "この条件で取得を開始", true, true);
+    // 難易度は押した順を覚え、同じ曲ではその順に読む。番号をボタンに表示する
+    const order = ["Master", "Ultima"];
+    const showOrder = () => box.querySelectorAll('input[name="csm-diff"]').forEach((c) => {
+      const n = order.indexOf(c.value);
+      c.parentElement.querySelector(".csm-ord").textContent = n >= 0 && order.length > 1 ? String(n + 1) : "";
+    });
+    box.querySelectorAll('input[name="csm-diff"]').forEach((c) => c.addEventListener("change", () => {
+      const i = order.indexOf(c.value);
+      if (c.checked && i < 0) order.push(c.value);
+      if (!c.checked && i >= 0) order.splice(i, 1);
+      showOrder();
+    }));
+    showOrder();
+    box.diffOrder = () => order.slice();
     return box;
   }
 
@@ -182,13 +206,26 @@
           const isReg = registered.has(`${params.get("idx")}|${diff}`);
           if ((filter === "new" && isReg) || (filter === "reg" && !isReg)) return;
         }
-        targets.push({ title: t.textContent.trim(), diff, level: levelName(lv),
+        targets.push({ title: t.textContent.trim(), diff, lv, rankOrder: n, level: levelName(lv),
           url: new URL(f.getAttribute("action"), page.res.url).href, params });
       });
       await sleep(Math.max(wait, 300));
     }
     progress(null);
     if (!targets.length) { status("条件に合う譜面がありませんでした"); return null; }
+    // 読む順番：同じ曲（公式の曲番号が同じ）をまとめ、その中は指定した難易度の順。
+    // 曲どうしは、含まれる譜面の一番高いレベルが高い曲から（途中で止めてもレートに効く譜面が先にそろう）
+    const songs = new Map();
+    for (const t of targets) {
+      const id = t.params.get("idx") || t.title;
+      if (!songs.has(id)) songs.set(id, { top: -1, first: songs.size, items: [] });
+      const g = songs.get(id);
+      g.items.push(t);
+      g.top = Math.max(g.top, t.lv);
+    }
+    targets.length = 0;
+    [...songs.values()].sort((a, b) => b.top - a.top || a.first - b.first)
+      .forEach((g) => targets.push(...g.items.sort((a, b) => a.rankOrder - b.rankOrder)));
 
     // 1譜面あたり、応答の待ち時間 約0.2秒 + 間隔
     const min = Math.max(1, Math.round(targets.length * (wait + 200) / 60000));
@@ -227,7 +264,7 @@
         try { score = await readScore(t); }
         catch (e2) { failed = e2.message; break; }
       }
-      if (score) out.push([t.title, t.diff, score]);
+      if (score) out.push([t.title, t.diff, score, null, t.params.get("idx") ? { i: t.params.get("idx") } : null]);
       await sleep(wait);
     }
     progress(null);
@@ -250,8 +287,14 @@
       if (!cur) { best.set(k, r.slice()); return; }
       if (r[2] > cur[2]) cur[2] = r[2];
       if (r[3]) cur[3] = mergeLabels(cur[3] || {}, r[3]);
+      if (!cur[4] && r[4]) cur[4] = r[4];
     });
-    records = Array.from(best.values()).map((r) => (r[3] && Object.keys(r[3]).length ? r : r.slice(0, 3)));
+    // 空のラベルや手がかりは送らない（URL を短くするため）
+    records = Array.from(best.values()).map((r) => {
+      const x = [r[0], r[1], r[2], r[3] && Object.keys(r[3]).length ? r[3] : 0];
+      if (r[4]) x.push(r[4]);
+      return x[3] || x[4] ? x : x.slice(0, 3);
+    });
     if (!records.length) { status("取得できたスコアが 0 件でした。"); return; }
     const json = JSON.stringify({ v: 1, src, at: new Date().toISOString(), r: records });
     let bytes = new TextEncoder().encode(json), kind = "j";
@@ -301,6 +344,8 @@
 #csm-panel .csm-chips span,#csm-panel .csm-seg span{display:inline-block;padding:3px 9px;border:1px solid var(--line-strong);border-radius:6px;
   font-size:12px;font-weight:600;color:var(--mut);background:var(--panel)}
 #csm-panel .csm-chips input:checked + span,#csm-panel .csm-seg input:checked + span{background:var(--fg);border-color:var(--fg);color:var(--panel)}
+#csm-panel .csm-ord{font-style:normal;font-size:10px;margin-left:3px;opacity:.75;vertical-align:1px}
+#csm-panel .csm-ord:empty{display:none}
 #csm-panel .csm-chips input:focus-visible + span,#csm-panel .csm-seg input:focus-visible + span{outline:2px solid var(--acc);outline-offset:1px}
 #csm-panel select{appearance:auto;-webkit-appearance:menulist;height:auto;margin:0;padding:4px 6px;border:1px solid var(--line-strong);
   border-radius:6px;background:var(--panel);color:var(--fg);font-size:14px}
@@ -431,11 +476,13 @@
     rankBtn.after(box);
     rankBtn.setAttribute("aria-expanded", "true");
     box.querySelector("#csm-rk-go").onclick = run(async () => {
-      const keys = [...box.querySelectorAll('input[name="csm-diff"]:checked')].map((c) => c.value);
+      const keys = box.diffOrder();
       if (!keys.length) { status("難易度を1つ以上選んでください"); return; }
       let minLevel = Number(box.querySelector("#csm-lv").value);
       let maxLevel = Number(box.querySelector("#csm-lv2").value);
       if (minLevel > maxLevel) [minLevel, maxLevel] = [maxLevel, minLevel];
+      // 上限が一番上（今の最高レベル）のときは上限なしにする。新バージョンでもっと高いレベルが増えても取りこぼさない
+      if (maxLevel === LEVEL_MAX) maxLevel = Infinity;
       const filter = box.querySelector('input[name="csm-flt"]:checked').value;
       // ポップアップはここで開く（await より前でないとブロックされる）
       const registeredP = filter === "all" ? Promise.resolve(null) : requestRegistered(status);
