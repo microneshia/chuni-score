@@ -310,3 +310,10 @@ dialog{max-height:90vh;overflow:auto}
 .dt-actions{margin-top:16px;justify-content:flex-end}
 .nw{white-space:nowrap}
 dialog [tabindex="-1"]:focus{outline:none}
+
+/* 表の見出し（押すと並び替え） */
+.th-sort{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:3px;color:inherit;font:inherit;letter-spacing:inherit;white-space:nowrap}
+.th-sort:hover{color:var(--fg)}
+.th-sort.on{color:var(--fg);font-weight:600}
+.th-sort .ar{font-size:11px}
+.th-sort:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:3px}

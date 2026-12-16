@@ -28,9 +28,9 @@ const S = {
   tab: "frame",
   pending: null,       // 取込プレビュー
   ui: {                // 各画面の入力状態
-    list: { q: "", diff: "", sort: "rate" },
+    list: { q: "", diff: "", sort: "rate", dir: -1 },
     sug: { frame: "best", basis: "avg", min: 14.5, max: 15.0, diff: "", exclude: false, limit: 30 },
-    cmp: { uid: "", diff: "", filter: "all", sort: "delta" },
+    cmp: { uid: "", diff: "", filter: "all", sort: "abs", dir: -1 },
   },
 };
 
@@ -221,6 +221,34 @@ function viewFrame() {
   $("#goHeld")?.addEventListener("click", () => { S.tab = "import"; render(); });
 }
 
+// ---- 表の見出し（押すと並び替え。同じ見出しをもう一度押すと昇順・降順が入れ替わる）
+const ASC_FIRST = new Set(["title"]);   // 最初に押したとき昇順にする項目
+const sortTh = (st, key, label) => {
+  const on = st.sort === key;
+  return `<th aria-sort="${on ? (st.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="th-sort${on ? " on" : ""}" ` +
+    `data-sort="${key}">${label}<span class="ar">${on ? (st.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`;
+};
+function bindSortHead(root, st, redraw) {
+  root.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.sort;
+    if (st.sort === k) st.dir = -st.dir;
+    else { st.sort = k; st.dir = ASC_FIRST.has(k) ? 1 : -1; }
+    redraw();
+  }));
+}
+// 並び替え。値が無いもの（未登録など）は向きに関係なく最後に回す
+function sortRows(rows, st, val, tie) {
+  const f = val[st.sort];
+  rows.sort((x, y) => {
+    const a = f(x), b = f(y);
+    if (a == null && b == null) return tie(x, y);
+    if (a == null) return 1;
+    if (b == null) return -1;
+    const d = typeof a === "string" ? a.localeCompare(b, "ja") : a - b;
+    return d * st.dir || tie(x, y);
+  });
+}
+
 // ---- スコア一覧
 function viewList() {
   const st = S.ui.list;
@@ -230,13 +258,8 @@ function viewList() {
   const inBest = new Set(f.best.map((r) => r.key)), inNew = new Set(f.neu.map((r) => r.key));
   const q = st.q.trim().toLowerCase();
   let list = f.all.filter((r) => (!st.diff || r.diff === st.diff) && (!q || r.song.title.toLowerCase().includes(q)));
-  const sorters = {
-    rate: (a, b) => b.r100 - a.r100,
-    score: (a, b) => b.score - a.score,
-    const: (a, b) => b.constVal - a.constVal || b.score - a.score,
-    title: (a, b) => a.song.title.localeCompare(b.song.title, "ja"),
-  };
-  list.sort(sorters[st.sort]);
+  sortRows(list, st, { rate: (r) => r.r100, score: (r) => r.score, const: (r) => r.constVal, title: (r) => r.song.title },
+    (a, b) => b.r100 - a.r100 || b.score - a.score);
 
   $("#main").innerHTML = `
     <div class="card row-wrap">
@@ -247,7 +270,7 @@ function viewList() {
       <button class="btn mine-only" id="add">手動で登録</button>
     </div>
     <p class="muted">${list.length} 件 / 登録 ${rows.length} 件</p>
-    <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>スコア</th><th>レート</th></tr></thead><tbody>
+    <table class="tbl"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "score", "スコア")}${sortTh(st, "rate", "レート")}</tr></thead><tbody>
     ${list.map((r) => `<tr data-key="${esc(r.key)}">
       <td>${jacket(r.song, "th")}</td>
       <td>${diffBadge(r.diff)} ${esc(r.song.title)}
@@ -265,7 +288,8 @@ function viewList() {
   const re = () => viewList();
   $("#lq").addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(re._t); re._t = setTimeout(() => { re(); $("#lq").focus(); }, 300); });
   $("#ld").addEventListener("change", (e) => { st.diff = e.target.value; re(); });
-  $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; re(); });
+  $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; st.dir = ASC_FIRST.has(st.sort) ? 1 : -1; re(); });
+  bindSortHead($("#main"), st, re);
   $("#add")?.addEventListener("click", () => openEdit(null));
   bindDetail($("#main"));
 }
@@ -355,7 +379,11 @@ function viewCompare() {
     st.filter === "win" ? r.a != null && r.b != null && r.delta > 0 :
     st.filter === "lose" ? r.a != null && r.b != null && r.delta < 0 :
     st.filter === "onlyA" ? r.b == null : r.a == null));
-  rows.sort(st.sort === "delta" ? (x, y) => Math.abs(y.delta) - Math.abs(x.delta) : (x, y) => y.constVal - x.constVal);
+  sortRows(rows, st, {
+    title: (r) => r.song.title, const: (r) => r.constVal, a: (r) => r.a, b: (r) => r.b,
+    delta: (r) => (r.a != null && r.b != null ? r.delta : null),   // 差（勝ち負けの向きつき）
+    abs: (r) => (r.a != null && r.b != null ? Math.abs(r.delta) : null),   // 差の大きさ。片方しか無い曲は最後
+  }, (x, y) => y.constVal - x.constVal);
 
   $("#main").innerHTML = `
     <div class="card row-wrap">
@@ -364,15 +392,16 @@ function viewCompare() {
       ${diffSelect("cd", st.diff)}
       <select id="cf">${[["all", "すべて"], ["both", "両方プレイ"], ["win", "勝ち"], ["lose", "負け"], ["onlyA", `${A.name}のみ`], ["onlyB", "相手のみ"]]
         .map(([v, l]) => `<option value="${v}" ${st.filter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-      <select id="cs"><option value="delta" ${st.sort === "delta" ? "selected" : ""}>差が大きい順</option>
-        <option value="const" ${st.sort === "const" ? "selected" : ""}>定数順</option></select>
+      <select id="cs"><option value="abs" ${st.sort === "abs" ? "selected" : ""}>差が大きい順</option>
+        <option value="const" ${st.sort === "const" ? "selected" : ""}>定数順</option>
+        ${["abs", "const"].includes(st.sort) ? "" : `<option selected disabled>表の見出しで並び替え中</option>`}</select>
     </div>
     <div class="card sum">
       <div><span class="muted">${esc(A.name)}</span><b class="big">${rateHtml(fa.total)}</b></div>
       <div><span class="muted">${esc(B.name)}</span><b class="big">${rateHtml(fb.total)}</b></div>
       <div class="wide">共通 ${both.length} 譜面：<b class="win">${win} 勝</b> / <b class="lose">${lose} 敗</b> / ${both.length - win - lose} 分</div>
     </div>
-    <table class="tbl"><thead><tr><th></th><th>曲名</th><th>定数</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th><th>差</th></tr></thead><tbody>
+    <table class="tbl"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "a", esc(A.name))}${sortTh(st, "b", esc(B.name))}${sortTh(st, "delta", "差")}</tr></thead><tbody>
     ${rows.slice(0, 500).map((r) => `<tr data-key="${esc(r.key)}">
       <td>${jacket(r.song, "th")}</td><td>${diffBadge(r.diff)} ${esc(r.song.title)}</td><td>${constTxt(r)}</td>
       <td>${num(r.a)}</td><td>${num(r.b)}</td>
@@ -382,7 +411,8 @@ function viewCompare() {
   $("#cu").addEventListener("change", (e) => { st.uid = e.target.value; viewCompare(); });
   $("#cd").addEventListener("change", (e) => { st.diff = e.target.value; viewCompare(); });
   $("#cf").addEventListener("change", (e) => { st.filter = e.target.value; viewCompare(); });
-  $("#cs").addEventListener("change", (e) => { st.sort = e.target.value; viewCompare(); });
+  $("#cs").addEventListener("change", (e) => { st.sort = e.target.value; st.dir = -1; viewCompare(); });
+  bindSortHead($("#main"), st, viewCompare);
   bindDetail($("#main"));
 }
 
