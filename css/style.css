@@ -376,8 +376,6 @@ dialog{max-height:90vh;overflow:auto}
 .dt .dtbl td{padding:3px 4px}
 .dt .ot td:first-child{min-width:5.5em}   /* ラベルが多い人でも、名前を細切れに折り返さない */
 .dt .jt td{padding:2px 4px}
-.jt-note summary{margin:2px 4px 0}
-.jt-note p{margin:2px 4px 0}
 .dtbl .n{font-family:var(--f-num);white-space:nowrap}
 .dtbl td:first-child{overflow-wrap:anywhere}
 .dtbl tr.is-cur td{background:var(--sunk)}

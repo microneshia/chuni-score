@@ -67,7 +67,7 @@ export function scoreFor(constVal, target100) {
 
 // 失点を JUSTICE の個数で数える。理論値 1,010,000 から、JUSTICE は1個で 10,000÷ノーツ数、ATTACK は JUSTICE 51個分、MISS は101個分下がる。
 // どの失点も JUSTICE の整数倍で、スコアは小数点以下を切り捨てた値なので、スコアから個数がちょうど求まる
-export const ATTACK_J = 51, MISS_J = 101;
+export const ATTACK_J = 51;
 export const justiceLoss = (notes, score) => Math.floor(((1010000 - score) * notes) / 10000);
 
 // rows: [{key, song, diff, constVal, score, isNew}] → ベスト枠・新曲枠・合計

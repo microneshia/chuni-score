@@ -13,7 +13,7 @@ import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
 import { CLEAR_ORDER, COMBO_ORDER, CHAIN_ORDER, COMBO_NAME, CHAIN_NAME, mergeLabels, cleanLabels, sameLabels, hasLabels, labelChips } from "./labels.js";
 import {
   DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, rateTier, RANK_CLASS,
-  justiceLoss, ATTACK_J, MISS_J,
+  justiceLoss, ATTACK_J,
 } from "./rating.js";
 import { RANK_STEPS, COMBO_FILTERS, emptyFilter, filterRows, filterChoices, toggle } from "./filter.js";
 import { renderFrameImage } from "./frameimage.js";
@@ -962,19 +962,18 @@ function diffsHtml(song, diff, scores) {
     ${list.some((x) => x.url) ? "" : `<p class="muted small">譜面はまだ見つかっていません。<a href="${SDVX_TOP}" target="_blank" rel="noopener">譜面保管所で探す ↗</a></p>`}`;
 }
 
-// 各ランクまでに出せる JUSTICE の個数。ノーツ数が分からない譜面では出さない
+// 各ランクまでに出せる JUSTICE・ATTACK の個数と、今のスコアから届くまでに減らす ATTACK の個数。ノーツ数が分からない譜面では出さない
 const JUSTICE_GOALS = [1009000, 1007500, 1005000, 1000000];
 function justiceHtml(notes, score) {
   if (!notes) return "";
   const cur = score != null ? justiceLoss(notes, score) : null;
   return `<h3>ランクに届く JUSTICE の数<span class="nw">（${num(notes)} ノーツ）</span></h3>
-    <table class="dtbl jt"><thead><tr><th>ランク</th><th>JUSTICE</th><th>ATTACK</th>${cur != null ? "<th>あと減らす数</th>" : ""}</tr></thead><tbody>
+    <table class="dtbl jt"><thead><tr><th>ランク</th><th>JUSTICE</th><th>ATTACK</th>${cur != null ? "<th>減らす ATTACK</th>" : ""}</tr></thead><tbody>
     ${JUSTICE_GOALS.map((g) => {
       const j = justiceLoss(notes, g);
       return `<tr><td>${rankBadge(g)}</td><td class="n">${j >= notes ? "全部可" : `${num(j)} 個`}</td><td class="n">${num(Math.floor(j / ATTACK_J))} 個</td>
-        ${cur == null ? "" : `<td class="n">${score >= g ? `<span class="win">達成</span>` : `${num(Math.max(1, cur - j))} 個`}</td>`}</tr>`;
-    }).join("")}</tbody></table>
-    <details class="small jt-note"><summary>数え方</summary><p class="muted">JUSTICE だけ、または ATTACK だけを出したときの上限です。ATTACK 1個は JUSTICE ${ATTACK_J} 個分、MISS 1個は ${MISS_J} 個分です。${cur != null ? `今のスコアの失点は JUSTICE ${num(cur)} 個分で、「あと減らす数」も JUSTICE で数えています。` : ""}</p></details>`;
+        ${cur == null ? "" : `<td class="n">${score >= g ? `<span class="win">達成</span>` : `${num(Math.ceil(Math.max(1, cur - j) / ATTACK_J))} 個`}</td>`}</tr>`;
+    }).join("")}</tbody></table>`;
 }
 
 function openDetail(key) {
@@ -1020,7 +1019,6 @@ function openDetail(key) {
       </div>
       ${isMine() ? `<button type="button" class="btn" id="dedit">${myScore != null ? "編集" : "スコアを登録"}</button>` : ""}
     </div>
-    ${justiceHtml(ch.notes, myScore)}
     ${people.length ? `<h3>ほかの人のスコア</h3>
     <table class="dtbl ot"><tbody>${people.map((p) => `<tr>
       <td>${esc(p.name)}</td>
@@ -1029,6 +1027,7 @@ function openDetail(key) {
       <td class="n">${rateOf(p.score)}</td>
       <td class="n small">${delta(p.score)}</td></tr>`).join("")}</tbody></table>` : ""}
     ${diffsHtml(song, diff, v.scores)}
+    ${justiceHtml(ch.notes, myScore)}
     </div>`;
   dlg.onclose = null;
   $("#dx", dlg).onclick = () => dlg.close();
