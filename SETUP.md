@@ -266,6 +266,7 @@ export const FIREBASE_CONFIG = {
 | ジャケットが出ない | 手順 9 |
 | ブックマークレットが動かない | 使い方ページの「困ったとき」参照（Android はアドレスバーから実行、URL が `javascript:` で始まるか確認） |
 | 楽曲データが古いまま | Actions の「update songs.json」が止まっている可能性。60 日間リポジトリに更新が無いと自動実行が止まるので、Actions で「Enable workflow」→ 手動実行 |
+| Actions の「Check versions」だけが失敗する | 最新の曲にバージョン名が付いていません（楽曲データ自体は保存済み）。次の自動更新で直ることがあります。続く場合は、バージョン名の取得元 `original.json` の URL や形式が変わった可能性があるので、`js/config.js` の `NEW_SONG_RULE` を `{ mode: "release", from: "現行バージョンの開始日" }` に変更してください |
 
 ---
 

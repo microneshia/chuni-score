@@ -4,13 +4,28 @@ const LONG2SHORT = { BASIC: "BAS", ADVANCED: "ADV", EXPERT: "EXP", MASTER: "MAS"
 export const norm = (t) => String(t ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
 // 新曲枠に入る最初の配信日。いちばん新しい曲と同じバージョンの曲のうち、最も早い配信日を開始日とみなす。
-// バージョン名がまだ付いていない追加直後の曲も、配信日で比べれば正しく新曲枠に入る
+// バージョン名がまだ付いていない追加直後の曲も、配信日で比べれば正しく新曲枠に入る。
+// 空文字のバージョン名は「不明」とみなす（配信元では初代の曲が空文字なので、混ざると 2015 年まで遡ってしまう）
+function versionStart(list) {
+  let latest = null;
+  for (const s of list) if (s.version && s.release && (!latest || s.release > latest.release)) latest = s;
+  if (!latest) return null;
+  return list.reduce((d, s) => (s.version === latest.version && s.release && s.release < d ? s.release : d), latest.release);
+}
+
+// バージョン名の無いデータ（API を直接読んだとき）では、前にこの端末で求めた開始日と設定の from のうち、新しいほうを使う
+const FROM_KEY = "chuni-new-from";
 export function newSongsFrom(list, rule = NEW_SONG_RULE) {
   if (rule.mode !== "version") return rule.from;
-  let latest = null;
-  for (const s of list) if (s.version != null && s.release && (!latest || s.release > latest.release)) latest = s;
-  if (!latest) return rule.from;
-  return list.reduce((d, s) => (s.version === latest.version && s.release && s.release < d ? s.release : d), latest.release);
+  const start = versionStart(list);
+  try {
+    if (start) localStorage.setItem(FROM_KEY, start);
+    else {
+      const saved = localStorage.getItem(FROM_KEY);
+      if (saved > rule.from) return saved;
+    }
+  } catch (e) { /* 保存や読み出しができなくても判定は続ける */ }
+  return start ?? rule.from;
 }
 
 export async function loadSongs() {
