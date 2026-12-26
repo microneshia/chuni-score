@@ -4,7 +4,8 @@ on:
   schedule:
     # 毎日 6:47・12:47・18:47 JST（混雑で数時間遅れることがある）。
     # 配信元の更新が 0:30 から6時間おきと推測されるので、その少しあとに合わせている
-    - cron: "47 3,9,21 * * *"
+    - cron: "47 3,9 * * *"
+    - cron: "47 21 * * *"     # 朝の回だけ、譜面保管所の対応表も作り直す
   workflow_dispatch:        # Actions タブから手動実行も可
 
 permissions:
@@ -43,14 +44,19 @@ jobs:
             | .songs |= map(.version = $ver[.id])
           ' /tmp/songs.json > /tmp/merged.json
           mv /tmp/merged.json data/songs.json
+      - name: Update sdvx.json
+        # 譜面保管所へのリンクに使う対応表。相手の負担にならないよう1日1回だけ。失敗しても楽曲データの更新は続ける
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '47 21 * * *'
+        continue-on-error: true
+        run: node .github/scripts/update-sdvx.mjs
       - name: Commit if changed
         run: |
-          if git diff --quiet -- data/songs.json && git ls-files --error-unmatch data/songs.json >/dev/null 2>&1; then
+          git add data
+          if git diff --cached --quiet; then
             echo "no change"; exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add data/songs.json
           git commit -m "update songs.json"
           # 実行中にほかの push があっても失敗しないように、先に取り込む
           git pull --rebase

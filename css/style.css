@@ -91,6 +91,8 @@ nav button{flex:1;min-width:56px;background:none;border:0;color:var(--mut);paddi
   border-bottom:2px solid transparent;cursor:pointer;transition:color .15s}
 nav button:hover{color:var(--fg-soft)}
 nav button.active{color:var(--fg);border-color:var(--fg);font-weight:600}
+#tabs svg{display:none}
+body:not(.ready) #tabs{visibility:hidden}   /* 読み込み中や失敗したときは、押せないタブを出さない */
 
 /* ================================================================ レイアウト */
 main{max-width:1100px;margin:auto;padding:12px 16px 40px}
@@ -263,13 +265,25 @@ code{background:var(--sunk);border:1px solid var(--line);padding:0 4px;border-ra
   /* 見出しの名前が長いときは省略する（全文はボタンの title と比較のサマリーに出る） */
   .th-sort .lbl{max-width:4.8em;overflow:hidden;text-overflow:ellipsis}
 }
+/* スマホでは、タブを画面の下に固定する。使い方とテーマはメニューの中にもあるので、ログイン中は上から外す */
+@media(max-width:560px){
+  /* backdrop-filter があると、中の position:fixed が画面でなくヘッダーを基準にしてしまう */
+  header{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none}
+  #tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;max-width:none;padding:0 0 env(safe-area-inset-bottom);
+    background:var(--panel);border-top:1px solid var(--line);overflow:visible}
+  #tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;height:56px;
+    padding:0;border:0;font-size:11px;line-height:1}
+  #tabs svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  body.ready{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
+  body.ready .top .hdr-link,body.ready #themeBtn{display:none}
+  body.ready #toast{bottom:calc(72px + env(safe-area-inset-bottom))}
+}
 /* 幅の狭いスマホ */
 @media(max-width:350px){
   .top{gap:8px;padding:8px 10px}
   .brand{font-size:16px}
   .rate b{font-size:17px}
   #viewSel{max-width:5.5em}
-  nav button{min-width:46px}
 }
 @media(max-width:380px){
   main{padding:8px 10px 32px}
@@ -331,6 +345,34 @@ dialog{max-height:90vh;overflow:auto}
 .dtbl tr.is-link{cursor:pointer}.dtbl tr.is-link:hover td{background:var(--sunk)}
 .dt-actions{margin-top:16px;justify-content:flex-end}
 .nw{white-space:nowrap}
+
+/* 譜面保管所へのリンク */
+.ch-links{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.ch-links a{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:8px;color:#fff;
+  text-decoration:none;font:700 15px/1 var(--f-num)}
+.ch-links a:hover{opacity:.88}
+.ch-links a:focus-visible,.menu-row:focus-visible,.back:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* メニューと、その中の画面 */
+.menu-h{margin:18px 2px 0;font-size:13px;font-weight:500;color:var(--mut)}
+.menu{padding:0;margin:6px 0 0;overflow:hidden}
+.menu-row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:0 16px;border:0;border-top:1px solid var(--line);
+  background:none;color:var(--fg);font:inherit;font-weight:500;text-align:left;text-decoration:none;cursor:pointer}
+.menu-row:first-child{border-top:0}
+.menu-row:hover{background:var(--sunk)}
+.menu-row:focus-visible{outline-offset:-2px}
+.menu-row svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.menu-row small{margin-left:auto;font-weight:400;font-size:12px;color:var(--mut)}
+.back-bar{display:flex;align-items:center;gap:2px;margin-left:-10px}
+.back-bar h2{margin:0}
+.back{width:44px;height:44px;border:0;background:none;color:var(--fg);font-size:26px;line-height:1;cursor:pointer;border-radius:8px}
+
+/* 更新履歴 */
+.hist-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:8px}
+.hist-head b,.hist-r{font-family:var(--f-num);font-size:15px}
+.hist-r{margin-left:auto}
+.hist .dtbl td:last-child{text-align:right;padding-left:10px}
+.hist details{border-top:1px solid var(--line)}
 
 /* 枠の画像化 */
 .frame-tools{display:flex;justify-content:flex-end;margin:-2px 0 0}

@@ -20,6 +20,11 @@ export const SONGS_URLS = [
 export const jacketUrl = (jacket) =>
   jacket ? `https://image.chunisupport.net/jackets/chunithm/${jacket}.webp` : "";
 
+// 譜面保管所の譜面ページ。曲番号と難易度の対応は data/sdvx.json（GitHub Actions が1日1回作る）
+export const SDVX_MAP_URL = "./data/sdvx.json";
+export const SDVX_TOP = "https://sdvx.in/chunithm.html";
+export const sdvxUrl = (id, diff) => `https://sdvx.in/chunithm/_/viewer.php?id=${id}&diff=${diff}`;
+
 // 新曲枠の判定
 //   mode: "version" → 現行バージョンの開始日以降に配信された曲を新曲枠に入れる（バージョンアップにも自動で対応）。
 //                     songs.json にバージョン名が無いときだけ、前回その端末で求めた開始日か from の、新しいほうで代用する

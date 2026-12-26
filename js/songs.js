@@ -1,4 +1,4 @@
-import { SONGS_URLS, NEW_SONG_RULE } from "./config.js";
+import { SONGS_URLS, NEW_SONG_RULE, SDVX_MAP_URL, sdvxUrl } from "./config.js";
 
 const LONG2SHORT = { BASIC: "BAS", ADVANCED: "ADV", EXPERT: "EXP", MASTER: "MAS", ULTIMA: "ULT" };
 export const norm = (t) => String(t ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -39,7 +39,17 @@ export function newSongsFrom(list, rule = NEW_SONG_RULE) {
   return start ?? rule.from;
 }
 
+// 譜面保管所の対応表 { 曲ID: "02095 EMU" }。無くてもサイトは動くので、読めないときは空にする
+const SDVX_DIFF = { ADV: ["A", "adv"], EXP: ["E", "exp"], MAS: ["M", "mst"], ULT: ["U", "ult"] };
+async function loadSdvx() {
+  try {
+    const r = await fetch(SDVX_MAP_URL, { cache: "no-cache" });
+    return r.ok ? await r.json() : {};
+  } catch (e) { return {}; }
+}
+
 export async function loadSongs() {
+  const sdvxReady = loadSdvx();
   let data, lastErr;
   for (const u of SONGS_URLS) {
     try {
@@ -97,5 +107,11 @@ export async function loadSongs() {
     }
     return out;
   }
-  return { list, byId, charts, find, findRef, search };
+  // 譜面保管所の譜面ページ。無い難易度は null
+  const sdvx = await sdvxReady;
+  function chartUrl(songId, diff) {
+    const m = /^(\d{5}) ([AEMU]+)$/.exec(sdvx[songId] ?? ""), d = SDVX_DIFF[diff];
+    return m && d && m[2].includes(d[0]) ? sdvxUrl(m[1], d[1]) : null;
+  }
+  return { list, byId, charts, find, findRef, search, chartUrl };
 }

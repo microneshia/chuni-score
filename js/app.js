@@ -4,10 +4,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, getDocsFromServer, setDoc, updateDoc, runTransaction, collection,
-  serverTimestamp, deleteField, FieldPath,
+  serverTimestamp, deleteField, FieldPath, query, orderBy, limit, startAfter,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-import { FIREBASE_CONFIG, jacketUrl, DEFAULT_TARGET } from "./config.js";
+import { FIREBASE_CONFIG, jacketUrl, DEFAULT_TARGET, SDVX_TOP } from "./config.js";
 import { loadSongs } from "./songs.js";
 import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
 import { CLEAR_ORDER, COMBO_ORDER, CHAIN_ORDER, COMBO_NAME, CHAIN_NAME, mergeLabels, cleanLabels, sameLabels, hasLabels, labelChips } from "./labels.js";
@@ -63,8 +63,14 @@ $("#login").addEventListener("click", async () => {
 });
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
-  if (b) { S.tab = b.dataset.tab; render(); }
+  if (b) go(b.dataset.tab);
 });
+// 画面の中の「メニューへ戻る」や、メニューの各項目
+$("#main").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (b) go(b.dataset.go);
+});
+function go(tab) { S.tab = tab; render(); scrollTo(0, 0); }
 $("#viewSel").addEventListener("change", (e) => { S.viewUid = e.target.value; render(); });
 
 // パネルの外（暗い部分）を押しても閉じる。× と同じく、編集中の内容は保存しない。
@@ -86,6 +92,7 @@ $("#viewSel").addEventListener("change", (e) => { S.viewUid = e.target.value; re
 onAuthStateChanged(auth, async (user) => {
   S.user = user;
   document.body.classList.toggle("signed-in", !!user);
+  document.body.classList.remove("ready");   // 読み込みが終わるまで（失敗したときも）タブは出さない
   if (!user) { $("#main").innerHTML = ""; return; }
   $("#main").innerHTML = `<p class="muted center">読み込み中…</p>`;
   try {
@@ -109,6 +116,7 @@ onAuthStateChanged(auth, async (user) => {
       }
     }
     S.viewUid = user.uid;
+    flushHistory();
     const auto = await autoApplyHeld();
     if (auto) toast(`保留中だったスコア ${auto} 件を、楽曲データに追加されたので反映しました`, 5000);
     await hashReady;
@@ -118,6 +126,7 @@ onAuthStateChanged(auth, async (user) => {
       S.pending = buildPreview(JSON.parse(p));
       S.tab = "import";
     }
+    document.body.classList.add("ready");
     render();
   } catch (e) {
     console.error(e);
@@ -158,14 +167,27 @@ const heldNeedPick = (u) => Object.values(u?.held ?? {}).filter((h) => heldCands
 
 // 楽曲データで曲がひとつに決まる保留を自動で反映する。反映した件数を返す
 async function autoApplyHeld() {
-  let n = 0;
+  const { n, error } = await applyAllHeld();
+  if (error) console.error(error);
+  return n;
+}
+
+// 曲がひとつに決まる保留をすべて反映する。途中で失敗したら、そこまでの分を履歴に残して error を返す
+async function applyAllHeld() {
+  let n = 0, before = null, error = null;
+  const items = [];
   for (const [hk, h] of Object.entries(me()?.held ?? {})) {
     const c = heldCands(h);
-    if (c.length !== 1) continue;
-    try { await applyHeld(hk, `${c[0].id}|${h.diff}`); n++; }
-    catch (e) { console.error(e); break; }
+    if (c.length !== 1) continue;           // 同名曲があるものは個別に選んでもらう
+    try {
+      const r = await applyHeld(hk, `${c[0].id}|${h.diff}`);
+      before ??= r.before;
+      items.push(...r.items);
+      n++;
+    } catch (e) { error = e; break; }
   }
-  return n;
+  recordHistory("held", items, before);
+  return { n, error };
 }
 
 // ---------------------------------------------------------------- データ変換
@@ -188,14 +210,44 @@ function render() {
   const sel = $("#viewSel");
   sel.innerHTML = [...S.users].map(([uid, u]) =>
     `<option value="${uid}" ${uid === S.viewUid ? "selected" : ""}>${esc(u.name)}</option>`).join("");
-  document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
+  const top = MENU_TABS.has(S.tab) ? "menu" : S.tab;   // メニューの中の画面では「メニュー」を選択中にする
+  document.querySelectorAll("#tabs [data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === top);
+    if (b.dataset.tab === top) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   document.body.classList.toggle("readonly", !isMine());
 
   const f = framesOf(viewing());
   $("#rating").innerHTML = f.total ? rateHtml(f.total) : "-";
 
-  const V = { frame: viewFrame, list: viewList, sug: viewSuggest, cmp: viewCompare, import: viewImport, settings: viewSettings };
+  const V = { frame: viewFrame, list: viewList, sug: viewSuggest, cmp: viewCompare, menu: viewMenu, history: viewHistory, import: viewImport, settings: viewSettings };
   V[S.tab]();
+}
+
+// ---- メニュー。画面を増やすときは、タブではなくここに足す
+const MENU_TABS = new Set(["menu", "history", "import", "settings"]);
+const backBar = (title) => `<div class="back-bar"><button type="button" class="back" data-go="menu" aria-label="メニューに戻る">‹</button><h2>${title}</h2></div>`;
+const MENU_ICONS = {
+  history: `<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>`,
+  import: `<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4 20h16"/>`,
+  settings: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
+  guide: `<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 16.5h.01"/>`,
+  theme: `<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>`,
+};
+function viewMenu() {
+  const mine = isMine(), held = mine ? Object.keys(me().held ?? {}).length : 0;
+  const dark = document.documentElement.dataset.theme === "dark";
+  const row = (icon, label, note, attr, tag = "button") => `<${tag} ${tag === "button" ? `type="button" ` : ""}class="menu-row" ${attr}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">${MENU_ICONS[icon]}</svg><span>${label}</span><small>${note}</small></${tag}>`;
+  const group = (title, rows) => `<h3 class="menu-h">${title}</h3><div class="card menu">${rows.join("")}</div>`;
+  $("#main").innerHTML = group("記録を見る", [row("history", "更新履歴", mine ? "いつ何点伸びたか" : `${esc(viewing().name)} の記録`, `data-go="history"`)])
+    + (mine ? group("データ", [row("import", "取込・バックアップ", held ? `保留中 ${held} 件` : "", `data-go="import"`)]) : "")
+    + group("そのほか", [
+      ...(mine ? [row("settings", "設定", "名前・目標レート", `data-go="settings"`)] : []),
+      row("guide", "使い方", "", `href="guide.html"`, "a"),
+      row("theme", "テーマ", dark ? "ダーク" : "ライト", `id="menuTheme"`),
+    ]);
+  $("#menuTheme").addEventListener("click", () => { $("#themeBtn").click(); viewMenu(); $("#menuTheme").focus(); });
 }
 
 function jacket(song, cls = "jk") {
@@ -370,7 +422,7 @@ function viewList() {
       <ul>${orphans.map((o) => `<li>${esc(o.key)} : ${num(o.score)}</li>`).join("")}</ul></details>` : ""}`;
 
   const re = () => viewList();
-  $("#lq").addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(re._t); re._t = setTimeout(() => { re(); $("#lq").focus(); }, 300); });
+  $("#lq").addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(re._t); re._t = setTimeout(() => { if (S.tab !== "list") return; re(); $("#lq").focus(); }, 300); });
   $("#ld").addEventListener("change", (e) => { st.diff = e.target.value; re(); });
   $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; st.dir = ASC_FIRST.has(st.sort) ? 1 : -1; re(); });
   bindSortHead($("#main"), st, re);
@@ -505,7 +557,7 @@ function viewCompare() {
 function viewImport() {
   if (!isMine()) { S.viewUid = S.user.uid; return render(); }
   const p = S.pending;
-  $("#main").innerHTML = `
+  $("#main").innerHTML = `${backBar("取込・バックアップ")}
     ${p ? previewHtml(p) : ""}
     ${heldHtml()}
     <div class="card">
@@ -596,7 +648,7 @@ function bindHeld() {
     const hk = b.dataset.happly;
     const key = target(hk);
     if (!key) return toast("同名曲のどれかを選んでください");
-    try { await applyHeld(hk, key); done("反映しました"); } catch (e) { toast("失敗: " + e.message, 6000); }
+    try { const r = await applyHeld(hk, key); recordHistory("held", r.items, r.before); done("反映しました"); } catch (e) { toast("失敗: " + e.message, 6000); }
   }));
   box.querySelectorAll("[data-hdel]").forEach((b) => b.addEventListener("click", async () => {
     const h = me().held[b.dataset.hdel];
@@ -604,16 +656,8 @@ function bindHeld() {
     try { await deleteHeld(b.dataset.hdel); done("削除しました"); } catch (e) { toast("失敗: " + e.message, 6000); }
   }));
   $("#heldAll")?.addEventListener("click", async () => {
-    let n = 0;
-    try {
-      for (const [hk, h] of Object.entries(me().held)) {
-        const c = heldCands(h);
-        if (c.length !== 1) continue;   // 同名曲があるものは個別に選んでもらう
-        await applyHeld(hk, `${c[0].id}|${h.diff}`);
-        n++;
-      }
-      done(`${n} 件を反映しました`);
-    } catch (e) { toast("失敗: " + e.message, 6000); render(); }
+    const { n, error } = await applyAllHeld();
+    if (error) { toast("失敗: " + error.message, 6000); render(); } else done(`${n} 件を反映しました`);
   });
 }
 
@@ -740,7 +784,7 @@ function bindPreview() {
 function viewSettings() {
   if (!isMine()) { S.viewUid = S.user.uid; return render(); }
   const u = me();
-  $("#main").innerHTML = `
+  $("#main").innerHTML = `${backBar("設定")}
     <div class="card form">
       <label>表示名 <input id="nm" value="${esc(u.name)}" maxlength="20"></label>
       <label>目標レート <input id="tg" type="number" step="0.01" value="${(u.settings?.target ?? DEFAULT_TARGET).toFixed(2)}"></label>
@@ -760,10 +804,86 @@ function viewSettings() {
   $("#lo").addEventListener("click", () => signOut(auth));
 }
 
+// ---- 更新履歴。保存1回を1件として、新しい順に表示する（友人の履歴も見られる）
+const HISTORY_PAGE = 20;
+const HISTORY_SRC = { import: "取込", held: "保留の反映", edit: "手動" };
+async function viewHistory() {
+  const uid = S.viewUid;
+  const box = $("#main");
+  box.innerHTML = `${backBar("更新履歴")}<div id="hist"></div><p class="muted center" id="histMsg">読み込み中…</p>`;
+  const list = $("#hist"), msg = $("#histMsg");
+  const here = () => S.tab === "history" && S.viewUid === uid && list.isConnected;   // 読んでいる間に別の画面へ移ったら何もしない
+  // まだサーバーに送れていない自分の分も混ぜる
+  const local = isMine() ? loadQueue().map((q) => ({ id: q.id, ...q.entry })) : [];
+  const all = new Map();
+  let last = null, more = true;
+  const draw = () => {
+    const rows = [...all.values()].filter((h) => Number.isFinite(h.at) && Array.isArray(h.items)).sort((a, b) => b.at - a.at);
+    list.innerHTML = rows.map((h) => historyCard(h)).join("");
+    bindDetail(list);
+    msg.innerHTML = more ? `<button type="button" class="btn" id="histMore">さらに表示</button>`
+      : rows.length ? "" : "まだ記録がありません。次にスコアを保存したときから残ります。";
+    $("#histMore")?.addEventListener("click", next);
+  };
+  async function next() {
+    msg.textContent = "読み込み中…";
+    try {
+      const col = collection(db, "users", uid, "history");
+      const snap = await getDocsFromServer(query(col, orderBy("at", "desc"), ...(last ? [startAfter(last)] : []), limit(HISTORY_PAGE)));
+      if (!here()) return;
+      snap.forEach((d) => { all.set(d.id, d.data()); last = d; });
+      more = snap.size === HISTORY_PAGE;
+      for (const h of local) if (!all.has(h.id)) all.set(h.id, h);
+      draw();
+    } catch (e) {
+      if (!here()) return;
+      console.error(e);
+      for (const h of local) if (!all.has(h.id)) all.set(h.id, h);
+      draw();
+      msg.innerHTML = e.code === "permission-denied"
+        ? "サーバーの履歴を読めませんでした。Firestore ルールに history の許可が必要です（SETUP.md の「更新履歴を使う」）。"
+        : `サーバーの履歴を読めませんでした: ${esc(e.message)}<br><button type="button" class="btn" id="histMore">もう一度読み込む</button>`;
+      $("#histMore")?.addEventListener("click", next);
+    }
+  }
+  await next();
+}
+
+function historyCard(h) {
+  const items = h.items.filter((x) => x && validKey(x.k) && validScore(x.s)).map((x) => {
+    const [id, diff] = x.k.split("|");
+    const song = S.songs.byId.get(id);
+    return { ...x, o: validScore(x.o) ? x.o : null, diff, song, r: song?.c[diff] ? rate100(song.c[diff].constVal, x.s) : null };
+  }).sort((a, b) => (b.r ?? 0) - (a.r ?? 0));
+  const line = (x) => `<tr${x.song?.c[x.diff] ? ` data-key="${esc(x.k)}" class="is-link"` : ""}>
+    <td>${diffBadge(x.diff)} ${esc(x.song?.title ?? "（楽曲データに無い曲）")}${hasLabels(cleanLabels(x.l)) ? `<div class="lbs-row">${labelChips(x.l)}</div>` : ""}</td>
+    <td class="n">${num(x.s)} ${rankBadge(x.s)}<div class="small">${x.o == null ? `<span class="muted">初登録</span>`
+      : x.s === x.o ? `<span class="muted">${h.src === "edit" ? "ランプ変更" : "ランプ更新"}</span>` : `<span class="${x.s > x.o ? "win" : "lose"}">${x.s > x.o ? "+" : ""}${num(x.s - x.o)}</span>`}</div></td>
+    <td class="n">${x.r != null ? rateHtml(x.r) : ""}</td></tr>`;
+  const table = (a) => `<table class="dtbl"><tbody>${a.map(line).join("")}</tbody></table>`;
+  const [r0, r1] = Array.isArray(h.r) ? h.r : [];     // 保存前と保存後のレート
+  const d = Number.isFinite(r0) && Number.isFinite(r1) ? r1 - r0 : 0;
+  const SHOW = 8;
+  return `<div class="card hist">
+    <div class="hist-head"><b>${esc(new Date(h.at).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</b>
+      <span class="muted small">${HISTORY_SRC[h.src] ?? ""} ${items.length} 件</span>
+      ${Number.isFinite(r1) ? `<span class="hist-r">${rateHtml(r1)}${d ? ` <small class="${d > 0 ? "win" : "lose"}">${d > 0 ? "+" : ""}${fmt(d)}</small>` : ""}</span>` : ""}</div>
+    ${table(items.slice(0, SHOW))}
+    ${items.length > SHOW ? `<details><summary>残り ${items.length - SHOW} 件</summary>${table(items.slice(SHOW))}</details>` : ""}</div>`;
+}
+
 // ---------------------------------------------------------------- 楽曲の詳細
 // 曲を押したときは、まず詳細（曲情報・表示中の人の記録・全員のスコア・ほかの難易度）を出す。編集は「編集する」から
 function bindDetail(root) {
   root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.key)));
+}
+
+// 譜面保管所の譜面ページへのリンク。ページがある難易度だけを並べる
+function chartLinks(song) {
+  const a = DIFFS.filter((d) => song.c[d]).map((d) => [d, S.songs.chartUrl(song.id, d)]).filter(([, u]) => u);
+  return `<h3>譜面を見る（譜面保管所）</h3>` + (a.length
+    ? `<div class="ch-links">${a.map(([d, u]) => `<a class="d-${d}" href="${esc(u)}" target="_blank" rel="noopener">${d}<span aria-hidden="true">↗</span></a>`).join("")}</div>`
+    : `<p class="muted small">この曲の譜面はまだ見つかっていません。<a href="${SDVX_TOP}" target="_blank" rel="noopener">譜面保管所で探す ↗</a></p>`);
 }
 
 function openDetail(key) {
@@ -805,6 +925,7 @@ function openDetail(key) {
         <p class="small">単曲レート ${rateOf(myScore)}${frameTxt ? `　<span class="muted">${frameTxt}</span>` : ""}</p>`
       : `<p class="muted">未登録</p>`}
     </div>
+    ${chartLinks(song)}
     ${people.length > 1 ? `<h3>みんなのスコア</h3>
     <table class="dtbl"><tbody>${people.map((p) => `<tr class="${p.uid === S.viewUid ? "is-me" : ""}">
       <td>${esc(p.name)}</td>
@@ -930,12 +1051,52 @@ function staleError() {
   return Object.assign(new Error("別の端末でこの譜面が更新されています。ページを開き直してから、もう一度操作してください"), { code: "stale" });
 }
 
+// ---- 更新履歴の記録
+// users/{uid}/history/{ID} に、保存1回を1件として残す: { at, src, r: [保存前のレート, 保存後のレート], items: [{ k: "曲ID|難易度", o: 前のスコア, s: 今のスコア, l: 新しいラベル }] }
+// スコアの保存とは別に書くので、履歴を書けなくてもスコアには影響しない。
+// 書けなかった分（通信できない・ルールが未設定）は端末にためておき、次の保存かサイトを開いたときに送り直す
+const queueKey = () => `chuni-history-${S.user?.uid}`;
+function loadQueue() {
+  try { const q = JSON.parse(localStorage.getItem(queueKey())); return Array.isArray(q) ? q : []; } catch (e) { return []; }
+}
+function saveQueue(q) {
+  try { if (q.length) localStorage.setItem(queueKey(), JSON.stringify(q)); else localStorage.removeItem(queueKey()); return true; }
+  catch (e) { return false; }
+}
+const HISTORY_MAX = 2000;   // 1件の上限（Firestore の1ドキュメント 1MB に収める）
+
+// before は保存する前の全スコア。同じ楽曲データで前後のレートを計算するので、削除や定数の変更は増減に混ざらない
+function recordHistory(src, items, before) {
+  if (!items.length) return;
+  const at = Date.now(), r = [framesOf({ scores: before }).total, framesOf(me()).total], add = [];
+  for (let i = 0; i < items.length; i += HISTORY_MAX) {
+    add.push({ id: `${at}-${Math.random().toString(36).slice(2, 8)}`, entry: { at: at + i / HISTORY_MAX, src, r, items: items.slice(i, i + HISTORY_MAX) } });
+  }
+  // 端末に置けないとき（プライベートブラウズなど）は、その場で送る分だけにする
+  if (saveQueue([...loadQueue(), ...add])) flushHistory(); else add.forEach((q) => sendHistory(q).catch(console.error));
+}
+
+const sendHistory = (q) => setDoc(doc(db, "users", S.user.uid, "history", q.id), q.entry);
+
+async function flushHistory() {
+  if (flushHistory.busy) return;
+  flushHistory.busy = true;
+  const uid = S.user?.uid;
+  try {
+    for (let q; S.user?.uid === uid && (q = loadQueue()[0]);) {
+      await sendHistory(q);
+      if (S.user?.uid === uid) saveQueue(loadQueue().filter((x) => x.id !== q.id));
+    }
+  } catch (e) { console.warn("更新履歴を送れませんでした。次の機会に送り直します", e); }
+  finally { flushHistory.busy = false; }
+}
+
 // 取込の保存。スコアは高いときだけ、ラベルは良いほうを残す。保存した件数を返す
 async function saveScores(upd, lupd = {}, hupd = {}) {
   if (!Object.keys(upd).length && !Object.keys(lupd).length && !Object.keys(hupd).length) return 0;
   const res = await runTransaction(db, async (tx) => {
     const v = readMine(await tx.get(myRef()));
-    const args = [], changed = new Set();
+    const args = [], changed = new Set(), before = { ...v.scores }, up = {};
     for (const [k, score] of Object.entries(upd)) {
       if (v.scores[k] != null && score <= v.scores[k]) continue;
       v.scores[k] = score; args.push(new FieldPath("scores", k), score); changed.add(k);
@@ -943,7 +1104,7 @@ async function saveScores(upd, lupd = {}, hupd = {}) {
     for (const [k, l] of Object.entries(lupd)) {
       const old = cleanLabels(v.labels[k]), nl = mergeLabels(old, l);
       if (sameLabels(old, nl)) continue;
-      v.labels[k] = nl; args.push(new FieldPath("labels", k), nl); changed.add(k);
+      v.labels[k] = nl; args.push(new FieldPath("labels", k), nl); changed.add(k); up[k] = nl;
     }
     let held = 0;
     for (const [hk, h] of Object.entries(hupd)) {
@@ -955,27 +1116,34 @@ async function saveScores(upd, lupd = {}, hupd = {}) {
       v.pending[hk] = nh; args.push(new FieldPath("pending", hk), nh); held++;
     }
     if (args.length) tx.update(myRef(), ...args, "updatedAt", serverTimestamp());
-    return { v, n: changed.size + held };
+    const items = [...changed].filter((k) => v.scores[k] != null)
+      .map((k) => ({ k, o: before[k] ?? null, s: v.scores[k], ...(up[k] ? { l: up[k] } : {}) }));
+    return { v, n: changed.size + held, items, before };
   });
   syncMine(res.v);
+  recordHistory("import", res.items, res.before);
   return res.n;
 }
 
-// 保留中のスコアを正式なスコアにする。スコアは高いときだけ、ラベルは良いほうを残し、保留からは消す
+// 保留中のスコアを正式なスコアにする。スコアは高いときだけ、ラベルは良いほうを残し、保留からは消す。
+// 履歴は呼び出し側でまとめて残すので、変わった譜面（items）と反映前の全スコア（before）を返す
 async function applyHeld(hk, key) {
-  const v = await runTransaction(db, async (tx) => {
+  const { v, items, before } = await runTransaction(db, async (tx) => {
     const v = readMine(await tx.get(myRef()));
-    const h = v.pending[hk];
-    if (!h) return v;                       // ほかの端末ですでに反映済み
+    const h = v.pending[hk], before = { ...v.scores };
+    if (!h) return { v, items: [], before };   // ほかの端末ですでに反映済み
     const args = [];
     if (v.scores[key] == null || h.score > v.scores[key]) { v.scores[key] = h.score; args.push(new FieldPath("scores", key), h.score); }
     const old = cleanLabels(v.labels[key]), nl = mergeLabels(old, h.labels);
-    if (!sameLabels(old, nl)) { v.labels[key] = nl; args.push(new FieldPath("labels", key), nl); }
+    const labelUp = !sameLabels(old, nl);
+    if (labelUp) { v.labels[key] = nl; args.push(new FieldPath("labels", key), nl); }
     delete v.pending[hk];
+    const items = args.length ? [{ k: key, o: before[key] ?? null, s: v.scores[key], ...(labelUp ? { l: nl } : {}) }] : [];
     tx.update(myRef(), ...args, new FieldPath("pending", hk), deleteField(), "updatedAt", serverTimestamp());
-    return v;
+    return { v, items, before };
   });
   syncMine(v);
+  return { items, before };
 }
 
 async function deleteHeld(hk) {
@@ -993,16 +1161,19 @@ function sameChart(v, key, score, labels) {
 async function putChart(key, score, labels) {
   const l = cleanLabels(labels);
   const shown = { score: me().scores[key], labels: me().labels[key] };
-  const v = await runTransaction(db, async (tx) => {
+  const { v, before } = await runTransaction(db, async (tx) => {
     const v = readMine(await tx.get(myRef()));
     if (!sameChart(v, key, shown.score, shown.labels)) throw staleError();
+    const before = { ...v.scores };
     v.scores[key] = score;
     if (hasLabels(l)) v.labels[key] = l; else delete v.labels[key];
     tx.update(myRef(), new FieldPath("scores", key), score,
       new FieldPath("labels", key), hasLabels(l) ? l : deleteField(), "updatedAt", serverTimestamp());
-    return v;
+    return { v, before };
   });
   syncMine(v);
+  const labelUp = !sameLabels(cleanLabels(shown.labels), l);
+  if (shown.score !== score || labelUp) recordHistory("edit", [{ k: key, o: shown.score ?? null, s: score, ...(labelUp ? { l } : {}) }], before);
 }
 
 async function deleteScore(key) {
