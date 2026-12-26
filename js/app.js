@@ -12,10 +12,11 @@ import { loadSongs } from "./songs.js";
 import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
 import { CLEAR_ORDER, COMBO_ORDER, CHAIN_ORDER, COMBO_NAME, CHAIN_NAME, mergeLabels, cleanLabels, sameLabels, hasLabels, labelChips } from "./labels.js";
 import {
-  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, rateTier, RANK_CLASS,
+  DIFFS, rate100, rank, levelLabel, genreShort, fmt, computeFrames, needForTarget, rateTier, RANK_CLASS,
   justiceLoss, ATTACK_J,
 } from "./rating.js";
 import { RANK_STEPS, COMBO_FILTERS, emptyFilter, filterRows, filterChoices, toggle } from "./filter.js";
+import { GOAL_RANKS, DEFAULT_GOAL, validGoal, goalLabel, suggest, gainText } from "./suggest.js";
 import { renderFrameImage } from "./frameimage.js";
 
 // ---------------------------------------------------------------- 状態
@@ -32,7 +33,8 @@ const S = {
   pending: null,       // 取込プレビュー
   ui: {                // 各画面の入力状態
     list: { ...emptyFilter(), sort: "rate", dir: -1, shown: 0, open: matchMedia("(min-width: 561px)").matches },
-    sug: { frame: "best", basis: "avg", min: 14.5, max: 15.0, diff: "", exclude: false, limit: 30 },
+    sug: { frame: "best", goal: DEFAULT_GOAL, min: "", max: "", diff: "",
+      near: { sort: "left", dir: 1, shown: 0 }, fresh: { sort: "gain", dir: -1, shown: 0 } },
     cmp: { uid: "", diff: "", filter: "all", sort: "abs", dir: -1 },
   },
 };
@@ -360,7 +362,7 @@ async function openFrameImage() {
 }
 
 // ---- 表の見出し（押すと並び替え。同じ見出しをもう一度押すと昇順・降順が入れ替わる）
-const ASC_FIRST = new Set(["title"]);   // 最初に押したとき昇順にする項目
+const ASC_FIRST = new Set(["title", "left"]);   // 最初に押したとき昇順にする項目
 const sortTh = (st, key, label) => {
   const on = st.sort === key;
   return `<th aria-sort="${on ? (st.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="th-sort${on ? " on" : ""}" ` +
@@ -508,58 +510,126 @@ function diffSelect(id, val, allLabel = "全難易度") {
     `<option ${val === d ? "selected" : ""}>${d}</option>`).join("")}</select>`;
 }
 
-// ---- 楽曲提案（Excel「楽曲提案」相当）
+// ---- 提案。目標スコアを取ると合計レートが上がる譜面を、登録済みと未登録に分けて出す
+const SUG_PAGE = 20;
+const SUG_SORTS = {
+  near: [["left", "残り点数順"], ["gain", "上がり幅順"], ["const", "定数順"], ["score", "スコア順"], ["title", "曲名順"]],
+  fresh: [["gain", "上がり幅順"], ["const", "定数順"], ["title", "曲名順"]],
+};
+const SUG_VAL = { left: (r) => r.left, gain: (r) => r.gain, const: (r) => r.constVal, score: (r) => r.score, title: (r) => r.song.title };
 function viewSuggest() {
   const st = S.ui.sug;
-  const u = viewing();
-  const { rows } = rowsOf(u);
-  const f = computeFrames(rows);
-  const mine = new Map(rows.map((r) => [r.key, r]));
-  const isNewFrame = st.frame === "new";
-  const frame = isNewFrame ? f.neu : f.best;
-  const border = st.basis === "avg" ? (isNewFrame ? f.newAvg : f.bestAvg) : (isNewFrame ? f.newBorder : f.bestBorder);
-  const need = border + 1;
+  const frames = framesOf(viewing());
+  const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${l}</option>`).join("");
 
-  const out = [];
-  for (const ch of S.songs.charts) {
-    if (ch.song.isNew !== isNewFrame) continue;
-    if (ch.constVal < st.min || ch.constVal > st.max) continue;
-    if (st.diff && ch.diff !== st.diff) continue;
-    const key = `${ch.song.id}|${ch.diff}`;
-    const cur = mine.get(key);
-    if (cur && st.exclude) continue;
-    const tgt = scoreFor(ch.constVal, need);
-    if (tgt == null) continue;
-    if (cur && cur.score >= tgt) continue;
-    out.push({ ...ch, key, cur: cur?.score, tgt });
-  }
-  out.sort((a, b) => a.tgt - b.tgt || b.constVal - a.constVal);
-  const shown = out.slice(0, st.limit);
-
-  const opt = (id, cur, pairs) => `<select id="${id}">${pairs.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  // 入力のたびに作り直すのは結果の部分だけにして、入力欄からカーソルが外れないようにする
   $("#main").innerHTML = `
-    <div class="card form">
-      <label>対象枠 ${opt("sf", st.frame, [["best", "ベスト枠"], ["new", "新曲枠"]])}</label>
-      <label>ボーダー基準 ${opt("sb", st.basis, [["avg", "枠の平均値"], ["min", "枠の最低値"]])}</label>
-      <label>定数 <input id="smin" type="number" step="0.1" value="${st.min}"> 〜 <input id="smax" type="number" step="0.1" value="${st.max}"></label>
-      <label>難易度 ${diffSelect("sd", st.diff, "すべて")}</label>
-      <label><input id="sx" type="checkbox" ${st.exclude ? "checked" : ""}> 登録済み譜面を除外</label>
-      <label>表示件数 <input id="sl" type="number" min="1" max="200" value="${st.limit}"></label>
-      <p class="muted small">ボーダー ${rateHtml(border)} → 単曲レート <b>${rateHtml(need)}</b> 以上になる目標スコアを表示します。現在この枠には ${frame.length} 曲が入っています。</p>
+    <div class="card sg">
+      <div class="sg-row"><span>対象枠</span><div class="chips" role="group" aria-label="対象枠">
+        ${[["best", "ベスト枠"], ["new", "新曲枠"]].map(([v, l]) => `<button type="button" class="chip" data-frame="${v}">${l}</button>`).join("")}</div></div>
+      <div class="sg-row"><span>目標</span><div class="row-wrap">
+        <select id="sgr" aria-label="目標ランク">${opts(GOAL_RANKS.map(([r, s]) => [s, r]), st.goal)}<option value="">点数で指定</option></select>
+        <input id="sgs" type="number" inputmode="numeric" min="1" max="1010000" step="1" aria-label="目標スコア" value="${st.goal}"> 点</div></div>
+      <div class="sg-row"><span>定数</span><div class="row-wrap">
+        <input id="smin" type="number" inputmode="decimal" step="0.1" min="1" max="16" aria-label="定数の下限" placeholder="なし" value="${esc(st.min)}"> 〜
+        <input id="smax" type="number" inputmode="decimal" step="0.1" min="1" max="16" aria-label="定数の上限" placeholder="自動" value="${esc(st.max)}"></div></div>
+      <label class="sg-row"><span>難易度</span>${diffSelect("sd", st.diff, "すべて")}</label>
     </div>
-    <p class="muted">${out.length} 譜面中 ${shown.length} 件を目標スコアが低い順に表示</p>
-    <div class="grid">${shown.map((c) => `
-      <div class="scard d-${c.diff}-b" data-key="${esc(c.key)}">
-        <div class="jwrap">${jacket(c.song)}${diffBadge(c.diff)}<span class="rt">${c.constVal.toFixed(1)}${c.unknown ? "?" : ""}</span></div>
-        <div class="meta">目標 <b>${num(c.tgt)}</b> ${rankBadge(c.tgt)}</div>
-        <div class="meta small muted">現在 ${c.cur ? num(c.cur) : "未登録"}</div>
-        <div class="ttl">${esc(c.song.title)}</div></div>`).join("")}</div>`;
+    <div id="sres"></div>`;
 
-  const bind = (id, k, conv = (v) => v, ev = "change") =>
-    $(id).addEventListener(ev, (e) => { st[k] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); viewSuggest(); });
-  bind("#sf", "frame"); bind("#sb", "basis"); bind("#sd", "diff"); bind("#sx", "exclude");
-  bind("#smin", "min", Number); bind("#smax", "max", Number); bind("#sl", "limit", (v) => Math.max(1, Number(v) || 30));
-  bindDetail($("#main"));
+  const res = $("#sres"), rankSel = $("#sgr"), scoreIn = $("#sgs");
+  const syncRank = () => { rankSel.value = GOAL_RANKS.some(([, s]) => s === st.goal) ? st.goal : ""; };
+
+  const nameCell = (r) => `<td>${jacket(r.song, "th")}</td><td>${diffBadge(r.diff)} ${esc(r.song.title)}</td><td>${constTxt(r)}</td>`;
+  const nearRow = (r) => `<tr data-key="${esc(r.key)}">${nameCell(r)}
+    <td>${num(r.score)}<div>${rankBadge(r.score)}</div></td><td>${num(r.left)}</td><td>${gainText(r.gain)}</td></tr>`;
+  const freshRow = (r) => `<tr data-key="${esc(r.key)}">${nameCell(r)}<td>${rateHtml(r.r100)}</td><td>${gainText(r.gain)}</td></tr>`;
+  // 登録済み・未登録それぞれの、見出し・並び順・表。並び替えと「さらに表示」では、押したほうだけを描き直す
+  const section = (k, title, rows, heads, row, none, note = "") => {
+    const o = st[k], root = $(`#sg-${k}`);
+    root.innerHTML = `<div class="sg-h"><h2>${title} <small>${num(rows.length)} 譜面</small></h2>
+      <select aria-label="${title}の並び順">${opts(SUG_SORTS[k], o.sort)}</select></div>${note}<div class="sg-list"></div>`;
+    const box = $(".sg-list", root), sortSel = $("select", root);
+    const paint = (keep) => {
+      sortSel.value = o.sort;
+      sortRows(rows, o, SUG_VAL, (a, b) => (a.left ?? 0) - (b.left ?? 0) || b.gain - a.gain || b.constVal - a.constVal);
+      o.shown = Math.max(SUG_PAGE, keep ? o.shown : 0);
+      box.innerHTML = `${rows.length ? `<table class="tbl sgt"><thead><tr><th></th>${heads.map(([key, l]) => (key ? sortTh(o, key, l) : `<th>${l}</th>`)).join("")}</tr></thead>
+          <tbody>${rows.slice(0, o.shown).map(row).join("")}</tbody></table>` : `<p class="muted">${none}</p>`}
+        ${rows.length > o.shown ? `<p class="center"><button type="button" class="btn">さらに表示</button></p>` : ""}`;
+      bindSortHead(box, o, () => paint(false));
+      $(".center .btn", box)?.addEventListener("click", (e) => {
+        $("tbody", box).insertAdjacentHTML("beforeend", rows.slice(o.shown, o.shown + SUG_PAGE).map(row).join(""));
+        o.shown += SUG_PAGE;
+        e.target.hidden = rows.length <= o.shown;
+      });
+    };
+    sortSel.addEventListener("change", () => { o.sort = sortSel.value; o.dir = ASC_FIRST.has(o.sort) ? 1 : -1; paint(false); });
+    return paint;
+  };
+
+  // 条件を変えたら先頭の件数に戻す。保存のあとなどの描き直しでは、出していた件数を保つ
+  const draw = (keep = false) => {
+    document.querySelectorAll("#main [data-frame]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.frame === st.frame));
+    const isNew = st.frame === "new";
+    const g = suggest({ charts: S.songs.charts, frames, goal: st.goal, isNew, diff: st.diff, min: st.min, max: st.max });
+    const name = isNew ? "新曲枠" : "ベスト枠", goal = goalLabel(st.goal), room = g.size - g.count;
+    $("#smax").placeholder = g.autoCap == null ? "なし" : g.autoCap.toFixed(1);
+
+    const note = room > 0
+      ? `${name}は ${g.count}/${g.size} 曲です。埋まるまでは、どの曲でも枠に入ります。`
+      : `${name}の最低値は ${rateHtml(g.border)} です。${goal} を取るとこれを上回る曲と、枠の中でレートが上がる曲を出しています。`;
+    const capNote = {
+      done: `定数 ${g.cap?.toFixed(1)} まで（${goal} 以上を取れた譜面のうち、定数が3番目に高いもの）`,
+      avg: `定数 ${g.cap?.toFixed(1)} まで（${goal} 以上の譜面が3つ未満なので、今の枠の平均から決めた目安）`,
+      input: `定数 ${g.cap?.toFixed(1)} まで`,
+      over: `定数の下限が自動の上限（${g.autoCap?.toFixed(1)}）より高いので、上限なしで出しています`,
+      none: "記録が少なく、定数の上限を決められません。上の「定数」に入れると絞れます",
+    }[g.capBy];
+    const freshNone = g.minFresh != null && g.cap != null && g.minFresh > g.cap
+      ? `${goal} でレートが上がる未登録の曲は、定数 ${g.minFresh.toFixed(1)} からです。見るには、上の「定数」の上限を上げてください。`
+      : g.minFresh == null ? `${goal} でレートが上がる未登録の曲はありません。` : "条件に合う曲はありません。";
+
+    res.innerHTML = `
+      <p class="muted small">${note}<br>「上がり幅」は、その曲だけで ${goal} を取ったときに合計レートが上がる量です。</p>
+      <section id="sg-near"></section><section id="sg-fresh"></section>`;
+    section("near", "登録済みの曲", g.near, [["title", "曲名"], ["const", "定数"], ["score", "今"], ["left", "残り"], ["gain", "上がり幅"]],
+      nearRow, "条件に合う曲はありません。")(keep);
+    section("fresh", "未登録の曲", g.fresh, [["title", "曲名"], ["const", "定数"], ["", `${goal} で`], ["gain", "上がり幅"]],
+      freshRow, freshNone, `<p class="muted small">${capNote}</p>`)(keep);
+  };
+  draw(true);
+
+  res.addEventListener("click", (e) => { const tr = e.target.closest("[data-key]"); if (tr) openDetail(tr.dataset.key); });
+  document.querySelectorAll("#main [data-frame]").forEach((b) => b.addEventListener("click", () => { st.frame = b.dataset.frame; draw(); }));
+  let timer, fixed = st.goal;   // fixed: 打ち始める前の目標
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (res.isConnected) draw(); }, 250); };
+  rankSel.addEventListener("change", () => {
+    if (!rankSel.value) { scoreIn.focus(); scoreIn.select(); return; }
+    st.goal = fixed = Number(rankSel.value);
+    scoreIn.value = st.goal;
+    draw();
+  });
+  // 打っている途中の点数でも計算はするが、打ち終わりが使えない値（空や 1,010,000 超え）なら、打ち始める前の目標に戻す
+  scoreIn.addEventListener("input", () => {
+    const n = Number(scoreIn.value);
+    if (!validGoal(n)) return;
+    st.goal = n;
+    syncRank();
+    later();
+  });
+  scoreIn.addEventListener("change", () => {
+    const n = Number(scoreIn.value);
+    if (validGoal(n)) { fixed = n; return; }
+    toast("目標スコアは 1〜1,010,000 の整数で入れてください");
+    scoreIn.value = st.goal = fixed;
+    syncRank();
+    clearTimeout(timer);
+    draw();
+  });
+  for (const [id, k] of [["#smin", "min"], ["#smax", "max"]]) $(id).addEventListener("input", (e) => { st[k] = e.target.value; later(); });
+  $("#sd").addEventListener("change", (e) => { st.diff = e.target.value; draw(); });
+  syncRank();
 }
 
 // ---- スコア比較
@@ -946,7 +1016,7 @@ function historyCard(h) {
 }
 
 // ---------------------------------------------------------------- 楽曲の詳細
-// 曲を押したときは、まず詳細（曲情報・表示中の人の記録・ほかの人のスコア・難易度ごとの記録と譜面）を出す。編集は「編集」から
+// 曲を押したときは、まず詳細（曲情報・表示中の人の記録・ほかの人のスコア・難易度ごとの記録）を出す。編集は「編集」から
 function bindDetail(root) {
   root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.key)));
 }
@@ -954,7 +1024,7 @@ function bindDetail(root) {
 // 難易度ごとの記録と、譜面保管所の譜面ページへのリンク（ページがある難易度だけ）
 function diffsHtml(song, diff, scores) {
   const list = DIFFS.filter((d) => song.c[d]).map((d) => ({ d, c: song.c[d], url: S.songs.chartUrl(song.id, d), sc: scores?.[`${song.id}|${d}`] }));
-  return `<h3>難易度ごとの記録と譜面<span class="nw">（譜面保管所）</span></h3>
+  return `<h3>難易度ごとの記録</h3>
     <table class="dtbl dl"><tbody>${list.map(({ d, c, url, sc }) => `<tr data-k="${esc(`${song.id}|${d}`)}" class="${d === diff ? "is-cur" : "is-link"}">
       <td>${diffBadge(d)}</td><td class="n">${c.constVal.toFixed(1)}${c.unknown ? "<small>?</small>" : ""}</td>
       <td class="n">${sc != null ? `${num(sc)} ${rankBadge(sc)}` : `<span class="muted">未登録</span>`}</td>

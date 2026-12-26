@@ -54,17 +54,6 @@ export const genreShort = (g) => GENRE_SHORT[g] ?? g ?? "";
 
 export const fmt = (v100) => (v100 / 100).toFixed(2);
 
-// 指定レート(0.01単位)以上になる最小スコア。届かなければ null
-export function scoreFor(constVal, target100) {
-  if (rate100(constVal, 1010000) < target100) return null;
-  let lo = 0, hi = 1010000;
-  while (lo < hi) {
-    const m = (lo + hi) >> 1;
-    if (rate100(constVal, m) >= target100) hi = m; else lo = m + 1;
-  }
-  return lo;
-}
-
 // 失点を JUSTICE の個数で数える。理論値 1,010,000 から、JUSTICE は1個で 10,000÷ノーツ数、ATTACK は JUSTICE 51個分、MISS は101個分下がる。
 // どの失点も JUSTICE の整数倍で、スコアは小数点以下を切り捨てた値なので、スコアから個数がちょうど求まる
 export const ATTACK_J = 51;
