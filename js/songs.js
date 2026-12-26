@@ -3,6 +3,20 @@ import { SONGS_URLS, NEW_SONG_RULE, SDVX_MAP_URL, sdvxUrl } from "./config.js";
 const LONG2SHORT = { BASIC: "BAS", ADVANCED: "ADV", EXPERT: "EXP", MASTER: "MAS", ULTIMA: "ULT" };
 export const norm = (t) => String(t ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
+// 楽曲データの読みは「濁点なし・小さい字は大きく・ー はウ」のカタカナなので、検索の言葉も同じ形にそろえる
+const BIG = { ァ: "ア", ィ: "イ", ゥ: "ウ", ェ: "エ", ォ: "オ", ッ: "ツ", ャ: "ヤ", ュ: "ユ", ョ: "ヨ", ヮ: "ワ", ー: "ウ" };
+const yomi = (t) => norm(t).normalize("NFD").replace(/[\u3099\u309a]/g, "")
+  .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
+  .replace(/[ァィゥェォッャュョヮー]/g, (c) => BIG[c]).replace(/[^\p{L}\p{N}]/gu, "");
+
+// 曲名・読み・アーティストのどれかに言葉を含むかを調べる関数を返す。言葉が空なら null
+export function songMatcher(q) {
+  const n = norm(q);
+  if (!n) return null;
+  const y = (/[ぁ-ゖァ-ヺ]/.test(n) && yomi(n)) || n;
+  return (s) => s.find.includes(n) || s.yomi.includes(y);
+}
+
 // 現行バージョンの開始日（新曲枠に入る最初の配信日）を、曲ごとのバージョン名と配信日から求める。
 // 配信日で区切るので、バージョン名がまだ付いていない追加直後の曲も正しく新曲枠に入る。
 // 1曲の記入ミスで全体がずれないように、次のように決める
@@ -72,11 +86,13 @@ export async function loadSongs() {
     for (const [L, S] of Object.entries(LONG2SHORT)) {
       const ch = s.charts?.[L];
       if (ch && typeof ch.const === "number") {
-        s.c[S] = { constVal: ch.const, unknown: !!ch.is_const_unknown };
+        s.c[S] = { constVal: ch.const, unknown: !!ch.is_const_unknown, notes: ch.notes > 0 ? ch.notes : null };
         charts.push({ song: s, diff: S, constVal: ch.const, unknown: !!ch.is_const_unknown });
       }
     }
     if (!Object.keys(s.c).length) continue; // WORLD'S END のみの曲などは対象外
+    s.find = `${norm(s.title)}\n${norm(s.artist)}`;
+    s.yomi = yomi(s.reading);
     byId.set(s.id, s);
     if (s.jacket) byJacket.set(String(s.jacket).toLowerCase(), s);
     if (s.official_idx != null) byIdx.set(String(s.official_idx), s);
@@ -96,11 +112,10 @@ export async function loadSongs() {
     return s && s.c[diff] ? s : null;
   }
   function search(q, limit = 30) {
-    const n = norm(q);
-    if (!n) return [];
-    const out = [];
+    const match = songMatcher(q), out = [];
+    if (!match) return out;
     for (const s of byId.values()) {
-      if (norm(s.title).includes(n) || norm(s.reading).includes(n) || norm(s.artist).includes(n)) {
+      if (match(s)) {
         out.push(s);
         if (out.length >= limit) break;
       }

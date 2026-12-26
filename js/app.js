@@ -12,8 +12,10 @@ import { loadSongs } from "./songs.js";
 import { bookmarkletCode, copyText, PLAYLOG_URL } from "./bookmarklet.js";
 import { CLEAR_ORDER, COMBO_ORDER, CHAIN_ORDER, COMBO_NAME, CHAIN_NAME, mergeLabels, cleanLabels, sameLabels, hasLabels, labelChips } from "./labels.js";
 import {
-  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, c100, rateTier, RANK_CLASS,
+  DIFFS, rate100, rank, levelLabel, genreShort, fmt, scoreFor, computeFrames, needForTarget, rateTier, RANK_CLASS,
+  justiceLoss, ATTACK_J, MISS_J,
 } from "./rating.js";
+import { RANK_STEPS, COMBO_FILTERS, emptyFilter, filterRows, filterChoices, toggle } from "./filter.js";
 import { renderFrameImage } from "./frameimage.js";
 
 // ---------------------------------------------------------------- 状態
@@ -29,7 +31,7 @@ const S = {
   tab: "frame",
   pending: null,       // 取込プレビュー
   ui: {                // 各画面の入力状態
-    list: { q: "", diff: "", sort: "rate", dir: -1 },
+    list: { ...emptyFilter(), sort: "rate", dir: -1, shown: 0, open: matchMedia("(min-width: 561px)").matches },
     sug: { frame: "best", basis: "avg", min: 14.5, max: 15.0, diff: "", exclude: false, limit: 30 },
     cmp: { uid: "", diff: "", filter: "all", sort: "abs", dir: -1 },
   },
@@ -372,6 +374,7 @@ function bindSortHead(root, st, redraw) {
     redraw();
   }));
 }
+const collator = new Intl.Collator("ja");
 // 並び替え。値が無いもの（未登録など）は向きに関係なく最後に回す
 function sortRows(rows, st, val, tie) {
   const f = val[st.sort];
@@ -380,54 +383,124 @@ function sortRows(rows, st, val, tie) {
     if (a == null && b == null) return tie(x, y);
     if (a == null) return 1;
     if (b == null) return -1;
-    const d = typeof a === "string" ? a.localeCompare(b, "ja") : a - b;
+    const d = typeof a === "string" ? collator.compare(a, b) : a - b;
     return d * st.dir || tie(x, y);
   });
 }
 
-// ---- スコア一覧
+// ---- 曲（未登録も含む全譜面）。入力のたびに作り直すのは結果の部分だけにして、日本語の変換中に入力欄が消えないようにする
+const LIST_PAGE = 200;
+const LIST_SORTS = [["rate", "レート順"], ["score", "スコア順"], ["const", "定数順"], ["release", "配信日順"], ["title", "曲名順"]];
+// 「登録済み」だけは表示の切り替えとして扱い、この端末に覚えておく。「条件を消す」でも変えない
+const PLAYED_KEY = "chuni-list-played";
+function loadPlayed() { try { return localStorage.getItem(PLAYED_KEY) === "1"; } catch (e) { return false; } }
+function setPlayed(on) {
+  S.ui.list.played = on;
+  try { if (on) localStorage.setItem(PLAYED_KEY, "1"); else localStorage.removeItem(PLAYED_KEY); } catch (e) { /* 覚えられなくても絞り込みはできる */ }
+}
 function viewList() {
   const st = S.ui.list;
-  const u = viewing();
-  const { rows, orphans } = rowsOf(u);
+  st.played ??= loadPlayed();
+  const { rows, orphans } = rowsOf(viewing());
   const f = computeFrames(rows);
   const inBest = new Set(f.best.map((r) => r.key)), inNew = new Set(f.neu.map((r) => r.key));
-  const q = st.q.trim().toLowerCase();
-  let list = f.all.filter((r) => (!st.diff || r.diff === st.diff) && (!q || r.song.title.toLowerCase().includes(q)));
-  sortRows(list, st, { rate: (r) => r.r100, score: (r) => r.score, const: (r) => r.constVal, title: (r) => r.song.title },
-    (a, b) => b.r100 - a.r100 || b.score - a.score);
+  const mine = new Map(f.all.map((r) => [r.key, r]));
+  const all = S.songs.charts.map((ch) => {
+    const key = `${ch.song.id}|${ch.diff}`;
+    return mine.get(key) ?? { ...ch, key, isNew: ch.song.isNew, score: null, r100: null };
+  });
+  const { genres, vers } = filterChoices(S.songs.byId.values());
+  const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+  const chips = (name, list) => list.map(([v, l]) => `<button type="button" class="chip" data-chip="${name}" data-v="${esc(v)}">${esc(l)}</button>`).join("");
 
   $("#main").innerHTML = `
-    <div class="card row-wrap">
-      <input id="lq" type="search" placeholder="曲名で検索" value="${esc(st.q)}">
-      ${diffSelect("ld", st.diff)}
-      <select id="ls">${[["rate", "レート順"], ["score", "スコア順"], ["const", "定数順"], ["title", "曲名順"]]
-        .map(([v, l]) => `<option value="${v}" ${st.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button class="btn mine-only" id="add">手動で登録</button>
+    <div class="card flt">
+      <div class="flt-top">
+        <input id="lq" type="search" placeholder="曲名・読み・アーティスト" aria-label="曲名・読み・アーティストで検索" value="${esc(st.q)}">
+        <select id="ls" aria-label="並び順">${opts(LIST_SORTS, st.sort)}</select>
+        <button type="button" class="btn" id="lfb" aria-controls="lf">絞り込み<span class="flt-n" id="lfn"></span></button>
+        <button type="button" class="chip" id="lplayed">登録済み</button>
+        <button type="button" class="btn mine-only" id="add">手動で登録</button>
+      </div>
+      <div class="chips" role="group" aria-label="難易度">${chips("diffs", DIFFS.map((d) => [d, d]))}</div>
+      <div class="flt-more" id="lf">
+        <div class="flt-row"><span>記録</span><div class="chips" role="group" aria-label="記録">${chips("ranks", RANK_STEPS)}</div></div>
+        <div class="flt-row"><span>定数</span><div class="row-wrap">
+          <input id="lmin" type="number" inputmode="decimal" step="0.1" min="1" max="16" aria-label="定数の下限" value="${esc(st.min)}"> 〜
+          <input id="lmax" type="number" inputmode="decimal" step="0.1" min="1" max="16" aria-label="定数の上限" value="${esc(st.max)}"></div></div>
+        <label class="flt-row"><span>コンボ</span><select id="lcombo">${opts(COMBO_FILTERS, st.combo)}</select></label>
+        <label class="flt-row"><span>ジャンル</span><select id="lgenre">${opts([["", "すべて"], ...genres.map((g) => [g, g])], st.genre)}</select></label>
+        <label class="flt-row"><span>バージョン</span><select id="lver">${opts([["", "すべて"], ["new", "新曲枠の対象"], ...vers], st.ver)}</select></label>
+      </div>
     </div>
-    <p class="muted">${list.length} 件 / 登録 ${rows.length} 件</p>
-    <table class="tbl"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "score", "スコア")}${sortTh(st, "rate", "レート")}</tr></thead><tbody>
-    ${list.map((r) => `<tr data-key="${esc(r.key)}">
-      <td>${jacket(r.song, "th")}</td>
-      <td>${diffBadge(r.diff)} ${esc(r.song.title)}
-        ${inBest.has(r.key) ? `<span class="tag">BEST</span>` : ""}${inNew.has(r.key) ? `<span class="tag new">NEW枠</span>` : ""}
-        ${hasLabels(r.labels) ? `<div class="lbs-row">${labelChips(r.labels)}</div>` : ""}
-        <div class="muted small">${esc(genreShort(r.song.genre))} / Lv.${levelLabel(r.constVal)}</div></td>
-      <td>${constTxt(r)}</td>
-      <td>${num(r.score)}<div>${rankBadge(r.score)}</div></td>
-      <td>${rateHtml(r.r100)}</td></tr>`).join("")}
-    </tbody></table>
+    <div class="flt-cnt"><p class="muted" id="lcnt" role="status"></p><button type="button" class="btn small-btn" id="lclear">条件を消す</button></div>
+    <div id="lres"></div>
     ${orphans.length ? `<details class="card"><summary>楽曲マスタに見つからないスコア ${orphans.length} 件</summary>
       <p class="muted small">削除曲、またはIDが変わった可能性があります。</p>
       <ul>${orphans.map((o) => `<li>${esc(o.key)} : ${num(o.score)}</li>`).join("")}</ul></details>` : ""}`;
 
-  const re = () => viewList();
-  $("#lq").addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(re._t); re._t = setTimeout(() => { if (S.tab !== "list") return; re(); $("#lq").focus(); }, 300); });
-  $("#ld").addEventListener("change", (e) => { st.diff = e.target.value; re(); });
-  $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; st.dir = ASC_FIRST.has(st.sort) ? 1 : -1; re(); });
-  bindSortHead($("#main"), st, re);
+  const row = (r) => `<tr data-key="${esc(r.key)}">
+    <td>${jacket(r.song, "th")}</td>
+    <td>${diffBadge(r.diff)} ${esc(r.song.title)}
+      ${inBest.has(r.key) ? `<span class="tag">BEST</span>` : ""}${inNew.has(r.key) ? `<span class="tag new">NEW枠</span>` : ""}
+      ${hasLabels(r.labels) ? `<div class="lbs-row">${labelChips(r.labels)}</div>` : ""}
+      <div class="muted small">${esc(genreShort(r.song.genre))} / Lv.${levelLabel(r.constVal)}</div></td>
+    <td>${constTxt(r)}</td>
+    ${r.score != null ? `<td>${num(r.score)}<div>${rankBadge(r.score)}</div></td><td>${rateHtml(r.r100)}</td>`
+      : `<td class="muted">未登録</td><td></td>`}</tr>`;
+
+  const res = $("#lres");
+  // 条件や並び順を変えたら先頭のページに戻す。保存のあとなどの描き直しでは、出していた件数を保つ
+  const draw = (keep = false) => {
+    const list = filterRows(all, st);
+    sortRows(list, st, { rate: (r) => r.r100, score: (r) => r.score, const: (r) => r.constVal, release: (r) => r.song.release || null, title: (r) => r.song.title },
+      (a, b) => (b.r100 ?? -1) - (a.r100 ?? -1) || (b.score ?? -1) - (a.score ?? -1) || b.constVal - a.constVal);
+    st.shown = Math.max(LIST_PAGE, keep ? st.shown : 0);
+
+    document.querySelectorAll("#main [data-chip]").forEach((b) => b.setAttribute("aria-pressed", st[b.dataset.chip].includes(b.dataset.v)));
+    $("#lplayed").setAttribute("aria-pressed", st.played);
+    $("#ls").value = st.sort;
+    const n = [st.ranks.length, st.min !== "" || st.max !== "", st.combo, st.genre, st.ver].filter(Boolean).length;
+    $("#lfn").textContent = n || "";
+    $("#lf").hidden = !st.open;
+    $("#lfb").setAttribute("aria-expanded", st.open);
+    $("#lclear").hidden = !n && !st.diffs.length && !st.q.trim();
+    $("#lcnt").textContent = `${num(list.length)} 譜面（登録済み ${num(list.filter((r) => r.score != null).length)}）`;
+
+    res.innerHTML = list.length ? `<table class="tbl"><thead><tr><th></th>${sortTh(st, "title", "曲名")}${sortTh(st, "const", "定数")}${sortTh(st, "score", "スコア")}${sortTh(st, "rate", "レート")}</tr></thead>
+      <tbody>${list.slice(0, st.shown).map(row).join("")}</tbody></table><p class="center"><button type="button" class="btn" id="lmore">さらに表示</button></p>`
+      : `<p class="muted center">条件に合う譜面はありません</p>`;
+    bindSortHead(res, st, draw);
+    const more = $("#lmore");
+    if (!more) return;
+    more.hidden = list.length <= st.shown;
+    more.addEventListener("click", () => {
+      $("tbody", res).insertAdjacentHTML("beforeend", list.slice(st.shown, st.shown + LIST_PAGE).map(row).join(""));
+      st.shown += LIST_PAGE;
+      more.hidden = list.length <= st.shown;
+    });
+  };
+  draw(true);
+
+  res.addEventListener("click", (e) => { const tr = e.target.closest("[data-key]"); if (tr) openDetail(tr.dataset.key); });
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (res.isConnected) draw(); }, 250); };
+  for (const [id, k] of [["#lq", "q"], ["#lmin", "min"], ["#lmax", "max"]]) $(id).addEventListener("input", (e) => { st[k] = e.target.value; later(); });
+  for (const [id, k] of [["#lcombo", "combo"], ["#lgenre", "genre"], ["#lver", "ver"]]) $(id).addEventListener("change", (e) => { st[k] = e.target.value; draw(); });
+  $("#ls").addEventListener("change", (e) => { st.sort = e.target.value; st.dir = ASC_FIRST.has(st.sort) ? 1 : -1; draw(); });
+  document.querySelectorAll("#main [data-chip]").forEach((b) => b.addEventListener("click", () => {
+    st[b.dataset.chip] = toggle(st[b.dataset.chip], b.dataset.v);
+    if (st.ranks.includes("none")) setPlayed(false);   // 「登録済み」と「未登録」は同時には選べない
+    draw();
+  }));
+  $("#lplayed").addEventListener("click", () => {
+    setPlayed(!st.played);
+    if (st.played) st.ranks = st.ranks.filter((v) => v !== "none");
+    draw();
+  });
+  $("#lfb").addEventListener("click", () => { st.open = !st.open; $("#lf").hidden = !st.open; $("#lfb").setAttribute("aria-expanded", st.open); });
+  $("#lclear").addEventListener("click", () => { Object.assign(st, emptyFilter(), { shown: 0 }); viewList(); });
   $("#add")?.addEventListener("click", () => openEdit(null));
-  bindDetail($("#main"));
 }
 
 function diffSelect(id, val, allLabel = "全難易度") {
@@ -886,6 +959,21 @@ function chartLinks(song) {
     : `<p class="muted small">この曲の譜面はまだ見つかっていません。<a href="${SDVX_TOP}" target="_blank" rel="noopener">譜面保管所で探す ↗</a></p>`);
 }
 
+// 各ランクまでに出せる JUSTICE の個数。ノーツ数が分からない譜面では出さない
+const JUSTICE_GOALS = [1009000, 1007500, 1005000, 1000000];
+function justiceHtml(notes, score) {
+  if (!notes) return "";
+  const cur = score != null ? justiceLoss(notes, score) : null;
+  return `<h3>ランクに届く JUSTICE の数<span class="nw">（${num(notes)} ノーツ）</span></h3>
+    <table class="dtbl jt"><thead><tr><th>ランク</th><th>JUSTICE</th><th>ATTACK</th>${cur != null ? "<th>あと減らす数</th>" : ""}</tr></thead><tbody>
+    ${JUSTICE_GOALS.map((g) => {
+      const j = justiceLoss(notes, g);
+      return `<tr><td>${rankBadge(g)}</td><td class="n">${j >= notes ? "全部可" : `${num(j)} 個`}</td><td class="n">${num(Math.floor(j / ATTACK_J))} 個</td>
+        ${cur == null ? "" : `<td class="n">${score >= g ? `<span class="win">達成</span>` : `${num(Math.max(1, cur - j))} 個`}</td>`}</tr>`;
+    }).join("")}</tbody></table>
+    <p class="muted small">JUSTICE だけ、または ATTACK だけを出したときの上限です。ATTACK 1個は JUSTICE ${ATTACK_J} 個分、MISS 1個は ${MISS_J} 個分です。${cur != null ? `今のスコアの失点は JUSTICE ${num(cur)} 個分で、「あと減らす数」も JUSTICE で数えています。` : ""}</p>`;
+}
+
 function openDetail(key) {
   const [id, diff] = key.split("|");
   const song = S.songs.byId.get(id);
@@ -925,6 +1013,7 @@ function openDetail(key) {
         <p class="small">単曲レート ${rateOf(myScore)}${frameTxt ? `　<span class="muted">${frameTxt}</span>` : ""}</p>`
       : `<p class="muted">未登録</p>`}
     </div>
+    ${justiceHtml(ch.notes, myScore)}
     ${chartLinks(song)}
     ${people.length > 1 ? `<h3>みんなのスコア</h3>
     <table class="dtbl"><tbody>${people.map((p) => `<tr class="${p.uid === S.viewUid ? "is-me" : ""}">
@@ -941,7 +1030,7 @@ function openDetail(key) {
         <td class="n">${sc != null ? `${num(sc)} ${rankBadge(sc)}` : `<span class="muted">未登録</span>`}</td></tr>`;
     }).join("")}</tbody></table>` : ""}
     <div class="row-wrap dt-actions">
-      ${isMine() ? `<button type="button" class="btn primary" id="dedit">編集する</button>` : ""}
+      ${isMine() ? `<button type="button" class="btn primary" id="dedit">${myScore != null ? "編集する" : "スコアを登録"}</button>` : ""}
       <button type="button" class="btn" id="dclose">閉じる</button>
     </div></div>`;
   dlg.onclose = null;
@@ -980,7 +1069,7 @@ function openEdit(key) {
       <p class="muted small" id="ei"></p>
       <div class="row-wrap">
         <button class="btn primary" id="eok" value="ok">保存</button>
-        ${key ? `<button class="btn danger" id="edel" value="del">削除</button>` : ""}
+        ${cur != null ? `<button class="btn danger" id="edel" value="del">削除</button>` : ""}
         <button class="btn" value="cancel">閉じる</button></div></form>`;
     const info = () => {
       const s = Number($("#es", dlg).value);
@@ -1018,7 +1107,10 @@ function openEdit(key) {
         if (!Number.isInteger(s) || s < 0 || s > 1010000) return toast("スコアが不正です");
         const labs = { clear: $("#ec", dlg).value, combo: $("#ef", dlg).value,
           chain: $("#ech", dlg).value };
-        if (key && key !== newKey) await deleteScore(key);
+        // 開いた譜面と違う譜面に保存するときは、そこにある記録（入力欄には出ていない）を黙って消さない
+        const there = key !== newKey ? me().scores[newKey] : null;
+        if (there != null && !confirm(`「${sel.song.title}」${diff} には ${num(there)} が登録済みです。クリアやコンボのラベルも含めて、入力した内容（${num(s)}）で上書きしますか？`)) return;
+        if (cur != null && key !== newKey) await deleteScore(key);
         await putChart(newKey, s, labs);
         toast("保存しました");
       }
