@@ -967,7 +967,7 @@ const JUSTICE_GOALS = [1009000, 1007500, 1005000, 1000000];
 function justiceHtml(notes, score) {
   if (!notes) return "";
   const cur = score != null ? justiceLoss(notes, score) : null;
-  return `<h3>ランクに届く JUSTICE の数<span class="nw">（${num(notes)} ノーツ）</span></h3>
+  return `<h3>ランク別の許容数<span class="nw">（総ノーツ数 ${num(notes)}）</span></h3>
     <table class="dtbl jt"><thead><tr><th>ランク</th><th>JUSTICE</th><th>ATTACK</th>${cur != null ? "<th>減らす ATTACK</th>" : ""}</tr></thead><tbody>
     ${JUSTICE_GOALS.map((g) => {
       const j = justiceLoss(notes, g);
