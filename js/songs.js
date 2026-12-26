@@ -3,14 +3,25 @@ import { SONGS_URLS, NEW_SONG_RULE } from "./config.js";
 const LONG2SHORT = { BASIC: "BAS", ADVANCED: "ADV", EXPERT: "EXP", MASTER: "MAS", ULTIMA: "ULT" };
 export const norm = (t) => String(t ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
-// 新曲枠に入る最初の配信日。いちばん新しい曲と同じバージョンの曲のうち、最も早い配信日を開始日とみなす。
-// バージョン名がまだ付いていない追加直後の曲も、配信日で比べれば正しく新曲枠に入る。
-// 空文字のバージョン名は「不明」とみなす（配信元では初代の曲が空文字なので、混ざると 2015 年まで遡ってしまう）
+// 現行バージョンの開始日（新曲枠に入る最初の配信日）を、曲ごとのバージョン名と配信日から求める。
+// 配信日で区切るので、バージョン名がまだ付いていない追加直後の曲も正しく新曲枠に入る。
+// 1曲の記入ミスで全体がずれないように、次のように決める
+// ・現行バージョン ＝ 配信日の中央値がいちばん新しいバージョン
+// ・開始日 ＝ 1つ前のバージョンとの境目として、食い違う曲がいちばん少ない日
+// 空文字のバージョン名は「不明」とみなす（配信元では初代の曲が空文字になっている）
 function versionStart(list) {
-  let latest = null;
-  for (const s of list) if (s.version && s.release && (!latest || s.release > latest.release)) latest = s;
-  if (!latest) return null;
-  return list.reduce((d, s) => (s.version === latest.version && s.release && s.release < d ? s.release : d), latest.release);
+  const by = new Map();
+  for (const s of list) if (s.version && s.release) (by.get(s.version) ?? by.set(s.version, []).get(s.version)).push(s.release);
+  const mid = (d) => d[d.length >> 1];
+  const vers = [...by.values()].map((d) => d.sort()).sort((x, y) => (mid(x) < mid(y) ? -1 : mid(x) > mid(y) ? 1 : 0));
+  const cur = vers.at(-1), prev = vers.at(-2) ?? [];
+  if (!cur) return null;
+  let start = null, min = Infinity;
+  for (const d of new Set(cur)) {
+    const miss = cur.filter((x) => x < d).length + prev.filter((x) => x >= d).length;
+    if (miss <= min) { min = miss; start = d; }
+  }
+  return start;
 }
 
 // バージョン名の無いデータ（API を直接読んだとき）では、前にこの端末で求めた開始日と設定の from のうち、新しいほうを使う

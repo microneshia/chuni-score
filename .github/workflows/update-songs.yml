@@ -10,18 +10,25 @@ on:
 permissions:
   contents: write
 
+# 手動実行と定時実行が重なったら、順番に実行する
+concurrency:
+  group: update-songs
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # 順番待ちのあとでも、最新の状態から始める
       - name: Download songs.json
         run: |
           mkdir -p data
           curl -fsSL --retry 3 https://static.chunisupport.net/v1/songs.json -o /tmp/songs.json
           # 壊れたJSONや空データで上書きしない
           jq -e '.songs | length > 100' /tmp/songs.json > /dev/null
-          # 曲ごとのバージョン名（新曲枠の判定に使う）。取れなかった日は、前回保存したバージョン名を引き継ぐ。
+          # 曲ごとのバージョン名（新曲枠の判定に使う）。1件も取れなかった日は、前回保存したバージョン名を引き継ぐ。
           # 空のバージョン名（初代の曲か、配信元の記入漏れ）は「不明」として扱い、保存しない
           if ! curl -fsSL --retry 3 https://static.chunisupport.net/compat/reiwa/1/chunithm_record/original.json -o /tmp/original.json \
             || ! jq -e 'type == "array" and length > 100 and all(.[]; has("chunirec_id") and has("version"))' /tmp/original.json > /dev/null; then
@@ -30,9 +37,10 @@ jobs:
           fi
           if ! jq -e '.songs | type == "array"' data/songs.json > /dev/null 2>&1; then echo '{"songs":[]}' > data/songs.json; fi
           jq -c --slurpfile v /tmp/original.json --slurpfile p data/songs.json '
-            ($p[0].songs | map(select((.version // "") != "") | {key: .id, value: .version}) | from_entries) as $old
-            | ($v[0] | map(select(.chunirec_id != null and (.version // "") != "") | {key: .chunirec_id, value: .version}) | from_entries) as $new
-            | .songs |= map(.version = ($new[.id] // $old[.id]))
+            ($p[0].songs | map(select((.version | type) == "string" and .version != "") | {key: .id, value: .version}) | from_entries) as $old
+            | ($v[0] | map(select((.chunirec_id | type) == "string" and (.version | type) == "string" and .version != "") | {key: .chunirec_id, value: .version}) | from_entries) as $new
+            | (if ($new | length) > 0 then $new else $old end) as $ver
+            | .songs |= map(.version = $ver[.id])
           ' /tmp/songs.json > /tmp/merged.json
           mv /tmp/merged.json data/songs.json
       - name: Commit if changed
