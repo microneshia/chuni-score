@@ -19,7 +19,19 @@ jobs:
           curl -fsSL --retry 3 https://static.chunisupport.net/v1/songs.json -o /tmp/songs.json
           # 壊れたJSONや空データで上書きしない
           jq -e '.songs | length > 100' /tmp/songs.json > /dev/null
-          jq -c . /tmp/songs.json > data/songs.json
+          # 曲ごとのバージョン名（新曲枠の判定に使う）。取れなかった日は、前回保存したバージョン名を引き継ぐ
+          if ! curl -fsSL --retry 3 https://static.chunisupport.net/compat/reiwa/1/chunithm_record/original.json -o /tmp/original.json \
+            || ! jq -e 'type == "array" and length > 100 and all(.[]; has("chunirec_id") and has("version"))' /tmp/original.json > /dev/null; then
+            echo "::warning::バージョン名を取得できませんでした。前回の値を使います"
+            echo '[]' > /tmp/original.json
+          fi
+          if ! jq -e '.songs | type == "array"' data/songs.json > /dev/null 2>&1; then echo '{"songs":[]}' > data/songs.json; fi
+          jq -c --slurpfile v /tmp/original.json --slurpfile p data/songs.json '
+            ($p[0].songs | map(select(.version != null) | {key: .id, value: .version}) | from_entries) as $old
+            | ($v[0] | map({key: .chunirec_id, value: .version}) | from_entries) as $new
+            | .songs |= map(.version = ($new[.id] // $old[.id]))
+          ' /tmp/songs.json > /tmp/merged.json
+          mv /tmp/merged.json data/songs.json
       - name: Commit if changed
         run: |
           if git diff --quiet -- data/songs.json && git ls-files --error-unmatch data/songs.json >/dev/null 2>&1; then

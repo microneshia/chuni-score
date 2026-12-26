@@ -3,6 +3,16 @@ import { SONGS_URLS, NEW_SONG_RULE } from "./config.js";
 const LONG2SHORT = { BASIC: "BAS", ADVANCED: "ADV", EXPERT: "EXP", MASTER: "MAS", ULTIMA: "ULT" };
 export const norm = (t) => String(t ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
+// 新曲枠に入る最初の配信日。いちばん新しい曲と同じバージョンの曲のうち、最も早い配信日を開始日とみなす。
+// バージョン名がまだ付いていない追加直後の曲も、配信日で比べれば正しく新曲枠に入る
+export function newSongsFrom(list, rule = NEW_SONG_RULE) {
+  if (rule.mode !== "version") return rule.from;
+  let latest = null;
+  for (const s of list) if (s.version != null && s.release && (!latest || s.release > latest.release)) latest = s;
+  if (!latest) return rule.from;
+  return list.reduce((d, s) => (s.version === latest.version && s.release && s.release < d ? s.release : d), latest.release);
+}
+
 export async function loadSongs() {
   let data, lastErr;
   for (const u of SONGS_URLS) {
@@ -19,10 +29,9 @@ export async function loadSongs() {
   const byId = new Map(), byTitle = new Map(), byNorm = new Map(), byJacket = new Map(), byIdx = new Map(), charts = [];
   const push = (m, k, v) => (m.get(k) ?? m.set(k, []).get(k)).push(v);
 
+  const newFrom = newSongsFrom(list);
   for (const s of list) {
-    s.isNew = NEW_SONG_RULE.mode === "release"
-      ? String(s.release ?? "") >= NEW_SONG_RULE.from
-      : !!s.is_new;
+    s.isNew = String(s.release ?? "") >= newFrom;
     s.c = {};
     for (const [L, S] of Object.entries(LONG2SHORT)) {
       const ch = s.charts?.[L];

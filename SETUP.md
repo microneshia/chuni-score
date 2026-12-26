@@ -212,7 +212,7 @@ export const FIREBASE_CONFIG = {
 
 📝 Excel と数値が少し違う場合があります。
 - 楽曲データが最新版（songs.json）になったため、譜面定数が更新されていることがあります。
-- 新曲の判定方法が Excel（バージョン名で判定）と違い、`is_new` を使っています。ずれが気になる場合は `js/config.js` の `NEW_SONG_RULE` を `{ mode: "release", from: "YYYY-MM-DD" }`（その日以降に配信された曲を新曲扱い）に変更できます。
+- 新曲枠には、いちばん新しい曲と同じバージョンの曲が入ります。バージョン名は毎日の自動更新で `songs.json` に書き足されるので、バージョンアップのときも設定の変更は要りません。うまく切り替わらない場合は `js/config.js` の `NEW_SONG_RULE` を `{ mode: "release", from: "YYYY-MM-DD" }`（その日以降に配信された曲を新曲枠に入れる）に変更できます。
 
 ---
 

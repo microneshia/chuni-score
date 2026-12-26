@@ -20,10 +20,12 @@ export const SONGS_URLS = [
 export const jacketUrl = (jacket) =>
   jacket ? `https://image.chunisupport.net/jackets/chunithm/${jacket}.webp` : "";
 
-// 新曲判定
-//   { mode: "api" }                         → songs.json の is_new をそのまま使う
-//   { mode: "release", from: "2026-10-01" } → 配信日がこの日以降の曲を新曲扱い
-export const NEW_SONG_RULE = { mode: "api" };
+// 新曲枠の判定
+//   mode: "version" → いちばん新しい曲と同じバージョンの曲を新曲枠に入れる（バージョンアップにも自動で対応）。
+//                     songs.json にバージョン名が無いときだけ、from の日以降に配信された曲で代用する
+//   mode: "release" → いつも、from の日以降に配信された曲を新曲枠に入れる
+// ※ songs.json の is_new は「直近の更新で追加された曲」の印で、新曲枠の対象とは違うので使わない
+export const NEW_SONG_RULE = { mode: "version", from: "2026-12-10" };
 
 // 目標レートの初期値（各自の設定画面で変更可）
 export const DEFAULT_TARGET = 16.5;
