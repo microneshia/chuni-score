@@ -14,7 +14,7 @@
 | js/bookmarklet.js | ブックマークレットのコード生成・コピー処理（共通） |
 | firestore.rules | **要編集**：Firestore セキュリティルール（許可するメールアドレス） |
 | .github/workflows/update-songs.yml | 1日3回、songs.json にバージョン名を書き足して data/ に保存。朝の回だけ sdvx.json も作り直す |
-| .github/scripts/update-sdvx.mjs | 譜面保管所（sdvx.in）の曲番号との対応表 data/sdvx.json を作る（曲の詳細の「譜面を見る」に使う） |
+| .github/scripts/update-sdvx.mjs | 譜面保管所（sdvx.in）の曲番号との対応表 data/sdvx.json を作る（曲の詳細の「譜面」のリンクに使う） |
 
 ## セットアップ
 ### 1. Firebase（無料の Spark プラン）

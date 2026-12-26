@@ -946,17 +946,20 @@ function historyCard(h) {
 }
 
 // ---------------------------------------------------------------- 楽曲の詳細
-// 曲を押したときは、まず詳細（曲情報・表示中の人の記録・全員のスコア・ほかの難易度）を出す。編集は「編集する」から
+// 曲を押したときは、まず詳細（曲情報・表示中の人の記録・ほかの人のスコア・難易度ごとの記録と譜面）を出す。編集は「編集」から
 function bindDetail(root) {
   root.querySelectorAll("[data-key]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.key)));
 }
 
-// 譜面保管所の譜面ページへのリンク。ページがある難易度だけを並べる
-function chartLinks(song) {
-  const a = DIFFS.filter((d) => song.c[d]).map((d) => [d, S.songs.chartUrl(song.id, d)]).filter(([, u]) => u);
-  return `<h3>譜面を見る（譜面保管所）</h3>` + (a.length
-    ? `<div class="ch-links">${a.map(([d, u]) => `<a class="d-${d}" href="${esc(u)}" target="_blank" rel="noopener">${d}<span aria-hidden="true">↗</span></a>`).join("")}</div>`
-    : `<p class="muted small">この曲の譜面はまだ見つかっていません。<a href="${SDVX_TOP}" target="_blank" rel="noopener">譜面保管所で探す ↗</a></p>`);
+// 難易度ごとの記録と、譜面保管所の譜面ページへのリンク（ページがある難易度だけ）
+function diffsHtml(song, diff, scores) {
+  const list = DIFFS.filter((d) => song.c[d]).map((d) => ({ d, c: song.c[d], url: S.songs.chartUrl(song.id, d), sc: scores?.[`${song.id}|${d}`] }));
+  return `<h3>難易度ごとの記録と譜面<span class="nw">（譜面保管所）</span></h3>
+    <table class="dtbl dl"><tbody>${list.map(({ d, c, url, sc }) => `<tr data-k="${esc(`${song.id}|${d}`)}" class="${d === diff ? "is-cur" : "is-link"}">
+      <td>${diffBadge(d)}</td><td class="n">${c.constVal.toFixed(1)}${c.unknown ? "<small>?</small>" : ""}</td>
+      <td class="n">${sc != null ? `${num(sc)} ${rankBadge(sc)}` : `<span class="muted">未登録</span>`}</td>
+      <td>${url ? `<a class="ch-link" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${d} の譜面を譜面保管所で見る">譜面<span aria-hidden="true"> ↗</span></a>` : ""}</td></tr>`).join("")}</tbody></table>
+    ${list.some((x) => x.url) ? "" : `<p class="muted small">譜面はまだ見つかっていません。<a href="${SDVX_TOP}" target="_blank" rel="noopener">譜面保管所で探す ↗</a></p>`}`;
 }
 
 // 各ランクまでに出せる JUSTICE の個数。ノーツ数が分からない譜面では出さない
@@ -971,7 +974,7 @@ function justiceHtml(notes, score) {
       return `<tr><td>${rankBadge(g)}</td><td class="n">${j >= notes ? "全部可" : `${num(j)} 個`}</td><td class="n">${num(Math.floor(j / ATTACK_J))} 個</td>
         ${cur == null ? "" : `<td class="n">${score >= g ? `<span class="win">達成</span>` : `${num(Math.max(1, cur - j))} 個`}</td>`}</tr>`;
     }).join("")}</tbody></table>
-    <p class="muted small">JUSTICE だけ、または ATTACK だけを出したときの上限です。ATTACK 1個は JUSTICE ${ATTACK_J} 個分、MISS 1個は ${MISS_J} 個分です。${cur != null ? `今のスコアの失点は JUSTICE ${num(cur)} 個分で、「あと減らす数」も JUSTICE で数えています。` : ""}</p>`;
+    <details class="small jt-note"><summary>数え方</summary><p class="muted">JUSTICE だけ、または ATTACK だけを出したときの上限です。ATTACK 1個は JUSTICE ${ATTACK_J} 個分、MISS 1個は ${MISS_J} 個分です。${cur != null ? `今のスコアの失点は JUSTICE ${num(cur)} 個分で、「あと減らす数」も JUSTICE で数えています。` : ""}</p></details>`;
 }
 
 function openDetail(key) {
@@ -986,17 +989,20 @@ function openDetail(key) {
   const myScore = v.scores?.[key];
   const frameTxt = bi >= 0 ? `ベスト枠 #${bi + 1}` : ni >= 0 ? `新曲枠 #${ni + 1}` : "";
   const rateOf = (sc) => (sc != null ? rateHtml(rate100(ch.constVal, sc)) : "");
-  // 全員のスコア。表示中の人を先頭に、あとはスコアの高い順
-  const people = [...S.users].map(([uid, u]) => ({ uid, name: u.name, score: u.scores?.[key], labels: u.labels?.[key] }))
-    .sort((a, b) => (b.uid === S.viewUid) - (a.uid === S.viewUid) || (b.score ?? -1) - (a.score ?? -1));
+  // 表示中の人以外のスコア。高い順
+  const people = [...S.users].filter(([uid]) => uid !== S.viewUid).map(([uid, u]) => ({ name: u.name, score: u.scores?.[key], labels: u.labels?.[key] }))
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   const delta = (sc) => {
     if (sc == null || myScore == null) return "";
     const d = sc - myScore;
     return d ? `<span class="${d > 0 ? "win" : "lose"}">${d > 0 ? "+" : ""}${num(d)}</span>` : "±0";
   };
-  const info = [song.artist, song.genre, song.bpm ? `BPM ${song.bpm}` : "", song.release ? `${song.release.replaceAll("-", "/")} 配信` : ""]
-    .filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(" / ");
+  // アーティスト名は長いものがあるので、途中で折り返す
+  const nw = (t) => `<span class="nw">${esc(t)}</span>`;
+  const info = [esc(song.artist), song.genre && nw(song.genre), song.bpm && nw(`BPM ${song.bpm}`), song.release && nw(`${song.release.replaceAll("-", "/")} 配信`)]
+    .filter(Boolean).join(" / ");
   dlg.innerHTML = `<div class="dt">
+    <button type="button" class="icon-btn dt-x" id="dx" aria-label="閉じる">×</button>
     <div class="dt-head">
       ${jacket(song, "dt-jk")}
       <div class="dt-meta">
@@ -1005,40 +1011,33 @@ function openDetail(key) {
         <p class="dt-chart">${diffBadge(diff)} <span>Lv.${levelLabel(ch.constVal)}</span><span class="muted">定数 ${constTxt({ constVal: ch.constVal, unknown: ch.unknown })}</span>
           ${song.isNew ? `<span class="tag new">新曲</span>` : ""}</p>
       </div>
-      <button type="button" class="icon-btn dt-x" id="dx" aria-label="閉じる">×</button>
     </div>
     <div class="dt-me">
-      <span class="muted small">${esc(v.name)}</span>
-      ${myScore != null ? `<div class="dt-score"><b>${num(myScore)}</b> ${rankBadge(myScore)} ${labelChips(v.labels?.[key])}</div>
-        <p class="small">単曲レート ${rateOf(myScore)}${frameTxt ? `　<span class="muted">${frameTxt}</span>` : ""}</p>`
+      <div class="dt-mine">
+        <p class="small"><span class="muted">${esc(v.name)}</span>${myScore != null ? ` <span class="nw">単曲レート ${rateOf(myScore)}</span>${frameTxt ? ` <span class="muted nw">${frameTxt}</span>` : ""}` : ""}</p>
+        ${myScore != null ? `<div class="dt-score"><b>${num(myScore)}</b> ${rankBadge(myScore)} ${labelChips(v.labels?.[key])}</div>`
       : `<p class="muted">未登録</p>`}
+      </div>
+      ${isMine() ? `<button type="button" class="btn" id="dedit">${myScore != null ? "編集" : "スコアを登録"}</button>` : ""}
     </div>
     ${justiceHtml(ch.notes, myScore)}
-    ${chartLinks(song)}
-    ${people.length > 1 ? `<h3>みんなのスコア</h3>
-    <table class="dtbl"><tbody>${people.map((p) => `<tr class="${p.uid === S.viewUid ? "is-me" : ""}">
+    ${people.length ? `<h3>ほかの人のスコア</h3>
+    <table class="dtbl ot"><tbody>${people.map((p) => `<tr>
       <td>${esc(p.name)}</td>
-      <td class="n">${p.score != null ? `${num(p.score)} ${rankBadge(p.score)}` : `<span class="muted">未登録</span>`}
-        ${hasLabels(p.labels) ? `<div class="lbs-row">${labelChips(p.labels)}</div>` : ""}</td>
+      <td>${p.score != null ? `<span class="n nw">${num(p.score)} ${rankBadge(p.score)}</span>` : `<span class="muted">未登録</span>`}
+        ${hasLabels(p.labels) ? `<span class="lbs-row inline">${labelChips(p.labels)}</span>` : ""}</td>
       <td class="n">${rateOf(p.score)}</td>
-      <td class="n small">${p.uid === S.viewUid ? "" : delta(p.score)}</td></tr>`).join("")}</tbody></table>` : ""}
-    ${Object.keys(song.c).length > 1 ? `<h3>難易度ごとの記録</h3>
-    <table class="dtbl"><tbody>${Object.entries(song.c).map(([d, c]) => {
-      const sc = v.scores?.[`${id}|${d}`];
-      return `<tr data-k="${esc(`${id}|${d}`)}" class="${d === diff ? "is-cur" : "is-link"}">
-        <td>${diffBadge(d)}</td><td class="n">${c.constVal.toFixed(1)}${c.unknown ? "<small>?</small>" : ""}</td>
-        <td class="n">${sc != null ? `${num(sc)} ${rankBadge(sc)}` : `<span class="muted">未登録</span>`}</td></tr>`;
-    }).join("")}</tbody></table>` : ""}
-    <div class="row-wrap dt-actions">
-      ${isMine() ? `<button type="button" class="btn primary" id="dedit">${myScore != null ? "編集する" : "スコアを登録"}</button>` : ""}
-      <button type="button" class="btn" id="dclose">閉じる</button>
-    </div></div>`;
+      <td class="n small">${delta(p.score)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${diffsHtml(song, diff, v.scores)}
+    </div>`;
   dlg.onclose = null;
-  const close = () => dlg.close();
-  $("#dx", dlg).onclick = close;
-  $("#dclose", dlg).onclick = close;
+  $("#dx", dlg).onclick = () => dlg.close();
   $("#dedit", dlg)?.addEventListener("click", () => { dlg.close(); openEdit(key); });
-  dlg.querySelectorAll("tr.is-link[data-k]").forEach((tr) => tr.addEventListener("click", () => { dlg.close(); openDetail(tr.dataset.k); }));
+  dlg.querySelectorAll("tr.is-link[data-k]").forEach((tr) => tr.addEventListener("click", (e) => {
+    if (e.target.closest("a")) return;   // 譜面のリンクを押したときは、難易度を切り替えない
+    dlg.close();
+    openDetail(tr.dataset.k);
+  }));
   if (!dlg.open) dlg.showModal();
 }
 
