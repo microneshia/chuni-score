@@ -2,7 +2,9 @@ name: update songs.json
 
 on:
   schedule:
-    - cron: "0 21 * * *"   # 毎日 6:00 JST
+    # 毎日 6:47・12:47・18:47 JST（混雑で数時間遅れることがある）。
+    # 配信元の更新が 0:30 から6時間おきと推測されるので、その少しあとに合わせている
+    - cron: "47 3,9,21 * * *"
   workflow_dispatch:        # Actions タブから手動実行も可
 
 permissions:

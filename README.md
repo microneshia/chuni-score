@@ -12,7 +12,7 @@
 | guide.html / js/guide.js | 使い方ページ（ブックマークレットのコピー・端末別の登録手順・困ったとき） |
 | js/bookmarklet.js | ブックマークレットのコード生成・コピー処理（共通） |
 | firestore.rules | **要編集**：Firestore セキュリティルール（許可するメールアドレス） |
-| .github/workflows/update-songs.yml | 毎日 songs.json にバージョン名を書き足して data/ に保存 |
+| .github/workflows/update-songs.yml | 1日3回、songs.json にバージョン名を書き足して data/ に保存 |
 
 ## セットアップ
 ### 1. Firebase（無料の Spark プラン）

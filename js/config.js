@@ -10,7 +10,7 @@ export const FIREBASE_CONFIG = {
   appId: "1:571051033437:web:8a59a7d7717945c9f11eb4"
 };
 
-// 楽曲マスタ。GitHub Actions が毎日 data/songs.json に保存する。無ければ API を直接読む
+// 楽曲マスタ。GitHub Actions が1日3回 data/songs.json に保存する。無ければ API を直接読む
 export const SONGS_URLS = [
   "./data/songs.json",
   "https://static.chunisupport.net/v1/songs.json",
