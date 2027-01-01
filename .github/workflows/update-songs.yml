@@ -2,7 +2,7 @@ name: update songs.json
 
 on:
   schedule:
-    # 毎日 6:47・12:47・18:47 JST（混雑で数時間遅れることがある）。
+    # 毎日 6:47・12:47・18:47 JST（混雑で数時間遅れたり、1回抜けたりすることがある）。
     # 配信元の更新が 0:30 から6時間おきと推測されるので、その少しあとに合わせている
     - cron: "47 3,9 * * *"
     - cron: "47 21 * * *"     # 朝の回だけ、譜面保管所の対応表も作り直す
@@ -65,6 +65,6 @@ jobs:
         run: |
           # いちばん新しい配信日の曲にバージョン名が無いと、新曲枠がずれるおそれがある。データは保存したうえで、失敗にして知らせる
           if ! jq -e '(.songs | map(.release // "") | max) as $d | .songs | all(.[]; (.release // "") != $d or .version != null)' data/songs.json > /dev/null; then
-            echo "::error::最新の曲にバージョン名がありません。original.json を確認してください（SETUP.md の「困ったとき」）"
+            echo "::error::最新の曲にバージョン名がありません。original.json を確認してください（手元の SETUP.md の「困ったとき」）"
             exit 1
           fi

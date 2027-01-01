@@ -984,7 +984,7 @@ async function viewHistory() {
       for (const h of local) if (!all.has(h.id)) all.set(h.id, h);
       draw();
       msg.innerHTML = e.code === "permission-denied"
-        ? "サーバーの履歴を読めませんでした。Firestore ルールに history の許可が必要です（SETUP.md の「更新履歴を使う」）。"
+        ? "サーバーの履歴を読めませんでした。Firestore ルールに history の許可が必要です。"
         : `サーバーの履歴を読めませんでした: ${esc(e.message)}<br><button type="button" class="btn" id="histMore">もう一度読み込む</button>`;
       $("#histMore")?.addEventListener("click", next);
     }
